@@ -1562,7 +1562,7 @@ cantBeDoingOscSyncForFirstOsc:
 					OscType oscType = sound.sources[s].oscType;
 
 					if (oscType == OscType::BRIBERSAW) {
-						deluge::dsp::Bribersaw* bribersaw = unisonParts[u].sources[s].getBribersaw();
+						deluge::dsp::Bribersaw* bribersaw = unisonParts[u].sources[s].getBribersaw(false);
 						if (bribersaw == nullptr) {
 							goto skipUnisonPart;
 						}
@@ -1584,7 +1584,7 @@ cantBeDoingOscSyncForFirstOsc:
 						continue;
 					}
 					if (oscType == OscType::CHIP) {
-						deluge::dsp::Chip* chip = unisonParts[u].sources[s].getChip();
+						deluge::dsp::Chip* chip = unisonParts[u].sources[s].getChip(false);
 						if (chip == nullptr) {
 							goto skipUnisonPart;
 						}
@@ -2975,7 +2975,7 @@ dontUseCache: {}
 		else if (sound.sources[s].oscType == OscType::BRIBERSAW) {
 			// Stock osc sync doesn't apply to it. Its phase still moves on, for an osc synced to it
 			unisonParts[u].sources[s].oscPos += phaseIncrement * static_cast<uint32_t>(numSamples);
-			deluge::dsp::Bribersaw* bribersaw = unisonParts[u].sources[s].getBribersaw();
+			deluge::dsp::Bribersaw* bribersaw = unisonParts[u].sources[s].getBribersaw(false);
 			if (bribersaw == nullptr) {
 				continue;
 			}
@@ -3019,7 +3019,7 @@ dontUseCache: {}
 			// Stock osc sync doesn't apply to it (it has its own SYNC). Its phase still moves on, for an osc synced to
 			// it
 			unisonParts[u].sources[s].oscPos += phaseIncrement * static_cast<uint32_t>(numSamples);
-			deluge::dsp::Chip* chip = unisonParts[u].sources[s].getChip();
+			deluge::dsp::Chip* chip = unisonParts[u].sources[s].getChip(false);
 			if (chip == nullptr) {
 				continue;
 			}

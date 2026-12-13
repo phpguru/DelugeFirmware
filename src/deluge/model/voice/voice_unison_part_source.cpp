@@ -21,6 +21,7 @@
 #include "dsp/oscillators/bribersaw.h"
 #include "dsp/oscillators/chip.h"
 #include "memory/general_memory_allocator.h"
+#include "memory/make_after_render.h"
 #include "model/sample/sample_cache.h"
 #include "model/song/song.h"
 #include "model/voice/voice.h"
@@ -94,9 +95,15 @@ void VoiceUnisonPartSource::releaseOwnOsc() {
 	ownOsc = nullptr;
 }
 
-deluge::dsp::Bribersaw* VoiceUnisonPartSource::getBribersaw() {
+deluge::dsp::Bribersaw* VoiceUnisonPartSource::getBribersaw(bool mayAllocate) {
 	if (ownOsc == nullptr || ownOscKind != kOwnOscBribersaw) {
 		releaseOwnOsc();
+		// In the render with nothing spare: one is made straight after it, and this part has it next buffer
+		if (!mayAllocate && BribersawPool::get().empty()) {
+			deluge::memory::requestMakeAfterRender(&BribersawPool::get(),
+			                                       [](void*) { (void)BribersawPool::get().grow(); });
+			return nullptr;
+		}
 		deluge::dsp::Bribersaw* bribersaw;
 		try {
 			bribersaw = BribersawPool::get().acquire().release();
@@ -110,9 +117,13 @@ deluge::dsp::Bribersaw* VoiceUnisonPartSource::getBribersaw() {
 	return static_cast<deluge::dsp::Bribersaw*>(ownOsc);
 }
 
-deluge::dsp::Chip* VoiceUnisonPartSource::getChip() {
+deluge::dsp::Chip* VoiceUnisonPartSource::getChip(bool mayAllocate) {
 	if (ownOsc == nullptr || ownOscKind != kOwnOscChip) {
 		releaseOwnOsc();
+		if (!mayAllocate && ChipPool::get().empty()) {
+			deluge::memory::requestMakeAfterRender(&ChipPool::get(), [](void*) { (void)ChipPool::get().grow(); });
+			return nullptr;
+		}
 		deluge::dsp::Chip* chip;
 		try {
 			chip = ChipPool::get().acquire().release();
