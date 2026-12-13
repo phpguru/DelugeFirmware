@@ -23,6 +23,7 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_ERROR_SD_CARD_NO_FILESYSTEM, "Please use FAT32-formatted card"},
         {STRING_FOR_ERROR_FILE_CORRUPTED, "File corrupted"},
         {STRING_FOR_ERROR_FILE_NOT_FOUND, "File not found"},
+        {STRING_FOR_WAVETABLE_FILE_MISSING, "Wavetable file not found"},
         {STRING_FOR_ERROR_FILE_UNREADABLE, "File unreadable"},
         {STRING_FOR_ERROR_FILE_UNSUPPORTED, "File unsupported"},
         {STRING_FOR_ERROR_FILE_NOT_SAVED, "Must save file before loading / cloning it"},

@@ -5441,6 +5441,21 @@ Error Sound::loadAllAudioFiles(bool mayActuallyReadFiles) {
 	return Error::NONE;
 }
 
+bool Sound::hasMissingWavetable() {
+	for (int32_t s = 0; s < kNumSources; s++) {
+		if (sources[s].oscType != OscType::WAVETABLE) {
+			continue;
+		}
+		for (int32_t e = 0; e < sources[s].ranges.getNumElements(); e++) {
+			AudioFileHolder* holder = sources[s].ranges.getElement(e)->getAudioFileHolder();
+			if (holder->audioFile == nullptr && !holder->filePath.isEmpty()) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool Sound::envelopeHasSustainCurrently(int32_t e, ParamManagerForTimeline* paramManager) {
 
 	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
