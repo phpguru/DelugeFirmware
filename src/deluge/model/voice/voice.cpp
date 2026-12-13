@@ -2947,7 +2947,8 @@ dontUseCache: {}
 			int32_t* renderBuffer = oscBuffer;
 			if (stereoBuffer) {
 				renderBuffer = spareRenderingBuffer[2];
-				memset(renderBuffer, 0, SSI_TX_BUFFER_NUM_SAMPLES * sizeof(int32_t));
+				// Only what this render adds into and the pan below reads, not the whole buffer, per unison part
+				memset(renderBuffer, 0, numSamples * sizeof(int32_t));
 			}
 
 			drumVoice->setPolyModEnvelope(sourceValues[util::to_underlying(PatchSource::ENVELOPE_1)]);
@@ -2999,9 +3000,9 @@ dontUseCache: {}
 				// WIDTH: its own left and right, else one channel panned like the other oscs
 				int32_t* renderL = spareRenderingBuffer[2];
 				int32_t* renderR = (source.bsWidth != 0) ? spareRenderingBuffer[3] : nullptr;
-				memset(renderL, 0, SSI_TX_BUFFER_NUM_SAMPLES * sizeof(int32_t));
+				memset(renderL, 0, numSamples * sizeof(int32_t));
 				if (renderR != nullptr) {
-					memset(renderR, 0, SSI_TX_BUFFER_NUM_SAMPLES * sizeof(int32_t));
+					memset(renderR, 0, numSamples * sizeof(int32_t));
 				}
 				bribersaw->render(renderL, renderR, numSamples, settings, sourceAmplitude, amplitudeIncrement, true);
 				if (renderR == nullptr) {
@@ -3041,7 +3042,7 @@ dontUseCache: {}
 			else {
 				// Mono, panned like the other oscs
 				int32_t* render = spareRenderingBuffer[2];
-				memset(render, 0, SSI_TX_BUFFER_NUM_SAMPLES * sizeof(int32_t));
+				memset(render, 0, numSamples * sizeof(int32_t));
 				chip->render(render, numSamples, settings, sourceAmplitude, amplitudeIncrement, true);
 				for (int32_t i = 0; i < numSamples; i++) {
 					oscBuffer[(i << 1)] += multiply_32x32_rshift32(render[i], amplitudeL) << 2;
