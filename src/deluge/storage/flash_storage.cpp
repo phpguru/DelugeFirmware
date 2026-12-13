@@ -229,6 +229,8 @@ enum Entries {
 202: USB audio output source (usb_audio::OutputSource)
 203: USB audio delay compensation in ms (usb_audio::compensationMs), multitrack mode only
      (community firmware keeps these USB audio bytes at 198-201; Bribes moves them up 2, past its own 198-199)
+204: default note length, as a percentage of the grid square a new note is entered on (1-100). 0, which a unit that
+     has never saved it holds, and anything over 100 are 100: a note fills its square, as stock
 */
 
 uint8_t defaultScale;
@@ -293,6 +295,7 @@ OutputType defaultNewClipType = OutputType::SYNTH;
 bool defaultUseLastClipType = true;
 uint8_t defaultKitInstrument = 0;
 uint8_t defaultSynthInstrument = 0;
+uint8_t defaultNoteLength = 100;
 
 ThresholdRecordingMode defaultThresholdRecordingMode = ThresholdRecordingMode::OFF;
 
@@ -407,6 +410,7 @@ void resetSettings() {
 	defaultUseLastClipType = true;
 	defaultKitInstrument = 0;
 	defaultSynthInstrument = 0;
+	defaultNoteLength = 100;
 
 	defaultThresholdRecordingMode = ThresholdRecordingMode::OFF;
 
@@ -898,6 +902,8 @@ void readSettings() {
 	defaultKitInstrument =
 	    (buffer[198] < util::to_underlying(deluge::dsp::drum_synth::PresetKit::NUM_KITS)) ? buffer[198] : 0;
 	defaultSynthInstrument = (buffer[199] <= deluge::synth_instruments::kNumDefaultSynthInstruments) ? buffer[199] : 0;
+	// Never saved (0) or out of range: a new note fills its square, as stock
+	defaultNoteLength = (buffer[204] >= 1 && buffer[204] <= 100) ? buffer[204] : 100;
 	usbAudioMode = (buffer[200] == 1)   ? USB_PAUDIO_MODE_OFF
 	               : (buffer[200] == 2) ? USB_PAUDIO_MODE_MULTITRACK
 	                                    : USB_PAUDIO_MODE_STEREO;
@@ -1181,6 +1187,7 @@ void writeSettings() {
 	buffer[203] = usb_audio::compensationMs;
 	buffer[201] = usb_audio::directMonitoring ? 0 : 1;
 	buffer[202] = util::to_underlying(usb_audio::outputSource);
+	buffer[204] = defaultNoteLength;
 
 	R_SFLASH_EraseSector(0x80000 - 0x1000, SPIBSC_CH, SPIBSC_CMNCR_BSZ_SINGLE, 1, SPIBSC_OUTPUT_ADDR_24);
 	R_SFLASH_ByteProgram(0x80000 - 0x1000, buffer.data(), 256, SPIBSC_CH, SPIBSC_CMNCR_BSZ_SINGLE, SPIBSC_1BIT,
