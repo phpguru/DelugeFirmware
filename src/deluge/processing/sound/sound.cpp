@@ -914,8 +914,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
 		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
 			synthMode = stringToSynthMode(contents);
 		}
+		// No RAM for the 303: the load fails and says so. Carrying on as a subtractive synth gave a different sound
+		// made from the 303's params, with no error.
 		if (synthMode == SynthMode::TB303 && !ensureTb303()) {
 			synthMode = SynthMode::SUBTRACTIVE;
+			return Error::INSUFFICIENT_RAM;
 		}
 		// Uart::print("synth mode set to: ");
 		// Uart::println(synthMode);
