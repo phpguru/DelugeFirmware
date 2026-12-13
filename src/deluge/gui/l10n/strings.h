@@ -1365,6 +1365,7 @@ enum class String : size_t {
 
 	// string for configuring hold time for sticky shift / perf view / keyboard sidebars
 	STRING_FOR_HOLD_TIME,
+	STRING_FOR_DEFAULT_NOTE_LENGTH,
 
 	// strings for Audio Export
 	STRING_FOR_EXPORT_AUDIO,
