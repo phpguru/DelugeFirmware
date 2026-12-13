@@ -4366,6 +4366,11 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
 			reader.exitTag("dx7randomdetune");
 		}
 		else if (!strcmp(tagName, "drumSynth")) {
+			// No RAM for the patch: say so, as the DX7 patch does. editDrumPatch() would hand back its scratch patch,
+			// the bytes read into it would be lost, and the preset would play as the default kick with no error.
+			if (!source->ensureDrumPatch()) {
+				return Error::INSUFFICIENT_RAM;
+			}
 			auto& bytes = source->editDrumPatch().bytes();
 			const int32_t length = reader.readTagOrAttributeValueHexBytes(bytes.data(), bytes.size());
 			source->editDrumPatch().clampAll();
@@ -4374,6 +4379,9 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
 		}
 		else if (!strcmp(tagName, "drumSynthPatch")) {
 			// Saved by the first, kick-and-tom-only test build
+			if (!source->ensureDrumPatch()) {
+				return Error::INSUFFICIENT_RAM;
+			}
 			uint8_t legacy[12];
 			int32_t length = reader.readTagOrAttributeValueHexBytes(legacy, sizeof(legacy));
 			source->editDrumPatch().readLegacyDrumBytes(legacy, length);
