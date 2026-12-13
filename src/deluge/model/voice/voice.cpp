@@ -2443,6 +2443,11 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
 	}
 
 	// For each unison part
+	// A drum synth engine's controls with this voice's modulation on them: the same for every unison part (the patch
+	// sources are the voice's), so worked out for the first that needs them, not walked through the cables for each
+	deluge::dsp::drum_synth::DrumControls drumControls;
+	bool haveDrumControls = false;
+
 	for (int32_t u = 0; u < sound.numUnison; u++) {
 
 		VoiceUnisonPartSource* voiceUnisonPartSource = &unisonParts[u].sources[s];
@@ -2951,8 +2956,12 @@ dontUseCache: {}
 			}
 
 			drumVoice->setPolyModEnvelope(sourceValues[util::to_underlying(PatchSource::ENVELOPE_1)]);
-			drumVoice->render(sound.sources[s].drumPatch(), modulatedDrumControls(*paramManager, sourceValues),
-			                  renderBuffer, numSamples, phaseIncrement, sourceAmplitude, amplitudeIncrement);
+			if (!haveDrumControls) {
+				drumControls = modulatedDrumControls(*paramManager, sourceValues);
+				haveDrumControls = true;
+			}
+			drumVoice->render(sound.sources[s].drumPatch(), drumControls, renderBuffer, numSamples, phaseIncrement,
+			                  sourceAmplitude, amplitudeIncrement);
 
 			if (stereoBuffer) {
 				for (int32_t i = 0; i < numSamples; i++) {
