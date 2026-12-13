@@ -3857,7 +3857,9 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
 }
 
 bool Sound::ensureTb303() {
-	deluge::dsp::tb303::wavetables::ensureBuilt();
+	// The first 303 builds its wavetables, some 24 double precision FFTs: the audio gets a turn between them, or it
+	// drops out for the length of the build (a no-op if we're inside the audio routine already)
+	deluge::dsp::tb303::wavetables::ensureBuilt([]() { AudioEngine::routineWithClusterLoading(); });
 	if (!tb303_) {
 		try {
 			tb303_ = std::make_unique<deluge::dsp::tb303::Open303>();
