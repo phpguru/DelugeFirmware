@@ -2255,6 +2255,21 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t 
 			else {
 				this->checkVoiceExists(voice, "E199");
 				this->freeActiveVoice(voice, modelStack);
+
+				// A fresh voice that couldn't get what it plays with (an engine voice, RINGS' resonators, a sample
+				// voice: no RAM left) used to drop the note without a word. Take the lowest priority voice still
+				// sounding instead, as acquireVoice() does when there's no RAM for the Voice itself: freeing it hands
+				// its engine memory back to the pools, so the new note has it.
+				if (voiceToReuse == nullptr && !voices_.empty()) {
+					const ActiveVoice& stolen = this->stealOneActiveVoice();
+					stolen->spreadPan = voiceSpreadActive() ? nextVoiceSpreadPan(noteCodePostArp) : 0;
+					stolen->randomizeOscPhases(*this);
+					if (!stolen->noteOn(modelStack, noteCodePreArp, noteCodePostArp, velocity, sampleSyncLength,
+					                    ticksLate, samplesLate, true, fromMIDIChannel, mpeValues)) {
+						this->checkVoiceExists(stolen, "E199");
+						this->freeActiveVoice(stolen, modelStack);
+					}
+				}
 			}
 		} catch (deluge::exception e) {
 			// If we can't acquire a voice, we can't play the note
