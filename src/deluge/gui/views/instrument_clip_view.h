@@ -221,6 +221,8 @@ public:
 	ActionResult commandStopQuantize(int32_t y);
 
 	void sendAuditionNote(bool on, uint8_t yDisplay, uint8_t velocity, uint32_t sampleSyncLength);
+	void retriggerSliceAudition(const Sound* sound, int32_t slice);
+	int32_t heldStepSlice(ModelStackWithNoteRow* modelStackWithNoteRow, SoundDrum* sound, uint8_t yDisplay);
 
 	// made these public so they can be accessed by the automation clip view
 	void setLedStates();

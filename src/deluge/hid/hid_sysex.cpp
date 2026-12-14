@@ -1568,6 +1568,21 @@ int32_t buildGold(uint8_t* out) {
 				cable = true;
 			}
 			knobPos = std::clamp<int32_t>(knobPos, cable ? -192 : -64, 64);
+			// AUTOSLICE: on a sliced sample the slice knobs show the slice, the slice's start move (ms) and semitones
+			int32_t slicePos;
+			int32_t sliceShown;
+			bool sliceBipolar;
+			char sliceName[kStateNameMax + 1];
+			if (view.sliceKnobForCompanion(sound, params, button, w, &slicePos, &sliceShown, &sliceBipolar, sliceName,
+			                               sizeof(sliceName))) {
+				out[i++] = sliceBipolar ? 1 : 0;
+				out[i++] = static_cast<uint8_t>(slicePos);
+				const int32_t v = std::clamp<int32_t>(sliceShown + 8192, 0, 16383);
+				out[i++] = (v >> 7) & 0x7F;
+				out[i++] = v & 0x7F;
+				i += putName(out + i, sliceName);
+				continue;
+			}
 			const int32_t shown = found ? view.calculateKnobPosForDisplay(kind, paramId, knobPos + 64) : 0;
 			const bool bipolar = cable || (found && view.calculateKnobPosForDisplay(kind, paramId, 0) < 0);
 			// A cable's position covers its whole range, -100% to +100% (flag 2), so the middle is none
@@ -5496,6 +5511,16 @@ void runPendingGold() {
 			if (*mode != button) {
 				continue; // It didn't take
 			}
+		}
+		// AUTOSLICE: a slice knob moves in slices, ms or semitones, so go there in those clicks
+		int32_t clicks;
+		if (view.sliceKnobClicksTo(sound, params, button, which, pendingGold[k] + 64, &clicks)) {
+			if (clicks != 0) {
+				view.sliceStartOneMsClicks = true;
+				view.modEncoderAction(which, clicks);
+				view.sliceStartOneMsClicks = false;
+			}
+			continue;
 		}
 		const int32_t now = view.companionModKnobPos(which);
 		if (now == INT32_MIN) {

@@ -85,7 +85,8 @@ sample::Start sample0StartMenu{STRING_FOR_START_POINT, 0};
 sample::End sample0EndMenu{STRING_FOR_END_POINT, 0};
 sample::StartOffset sample0StartOffsetMenu{STRING_FOR_START_OFFSET, 0};
 sample::OffsetWrap sample0OffsetWrapMenu{STRING_FOR_OFFSET_WRAP, 0};
-std::array<MenuItem*, 24> child6 = {
+sample::Slices sample0SlicesMenu{STRING_FOR_SLICES, 0};
+std::array<MenuItem*, 25> child6 = {
     &osc0TypeMenu,
     &deluge::gui::menu_item::file0SelectorMenu,
     &source0TransposeMenu,
@@ -110,6 +111,7 @@ std::array<MenuItem*, 24> child6 = {
     &sample0EndMenu,
     &sample0StartOffsetMenu,
     &sample0OffsetWrapMenu,
+    &sample0SlicesMenu,
 };
 submenu::ActualSource source0Menu{STRING_FOR_OSCILLATOR_1, child6, 0};
 osc::Type osc1TypeMenu{STRING_FOR_TYPE, STRING_FOR_OSC_TYPE_MENU_TITLE, 1};
@@ -136,7 +138,8 @@ sample::Start sample1StartMenu{STRING_FOR_START_POINT, 1};
 sample::End sample1EndMenu{STRING_FOR_END_POINT, 1};
 sample::StartOffset sample1StartOffsetMenu{STRING_FOR_START_OFFSET, 1};
 sample::OffsetWrap sample1OffsetWrapMenu{STRING_FOR_OFFSET_WRAP, 1};
-std::array<MenuItem*, 24> child7 = {
+sample::Slices sample1SlicesMenu{STRING_FOR_SLICES, 1};
+std::array<MenuItem*, 25> child7 = {
     &osc1TypeMenu,
     &deluge::gui::menu_item::file1SelectorMenu,
     &source1TransposeMenu,
@@ -161,6 +164,7 @@ std::array<MenuItem*, 24> child7 = {
     &sample1EndMenu,
     &sample1StartOffsetMenu,
     &sample1OffsetWrapMenu,
+    &sample1SlicesMenu,
 };
 submenu::ActualSource source1Menu{STRING_FOR_OSCILLATOR_2, child7, 1};
 modulator::Transpose modulator0TransposeMenu{STRING_FOR_TRANSPOSE, STRING_FOR_FM_MOD_TRAN_MENU_TITLE, params::LOCAL_MODULATOR_0_PITCH_ADJUST, 0};

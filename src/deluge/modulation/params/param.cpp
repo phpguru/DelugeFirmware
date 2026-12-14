@@ -307,6 +307,7 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
 		    [UNPATCHED_DELAY_FEEDBACK] = STRING_FOR_DELAY_FEEDBACK,
 		    [UNPATCHED_DELAY_TONE] = STRING_FOR_DELAY_TONE,
 		    [UNPATCHED_SATURATION] = STRING_FOR_SATURATION,
+		    [UNPATCHED_CHOP_LENGTH] = STRING_FOR_CHOP_LENGTH,
 		    [UNPATCHED_ARP_GATE] = STRING_FOR_ARP_GATE_MENU_TITLE,
 		    [UNPATCHED_ARP_RHYTHM] = STRING_FOR_ARP_RHYTHM_MENU_TITLE,
 		    [UNPATCHED_ARP_SEQUENCE_LENGTH] = STRING_FOR_ARP_SEQUENCE_LENGTH_MENU_TITLE,
@@ -590,6 +591,9 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
 
 		case UNPATCHED_SATURATION:
 			return "saturation";
+
+		case UNPATCHED_CHOP_LENGTH:
+			return "chopLength";
 
 		case UNPATCHED_ARP_GATE:
 			return "arpGate";

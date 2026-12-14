@@ -157,6 +157,16 @@ public:
 
 	bool isClipContext();
 
+	bool sliceKnobTurned(int32_t whichModEncoder, int32_t offset, ModelStackWithAutoParam* modelStackWithParam);
+	/// AUTOSLICE on Glass: a sliced sound's gold knob as GOLD shows it (position 0-127, the number shown, a name).
+	/// False if that knob isn't one of the slice knobs right now
+	bool sliceKnobForCompanion(Sound* sound, ParamManager* params, int32_t button, int32_t which, int32_t* pos,
+	                           int32_t* shown, bool* bipolar, char* name, size_t nameSize);
+	/// AUTOSLICE on Glass: the clicks that take a slice knob to a GOLD position. False if not a slice knob
+	bool sliceKnobClicksTo(Sound* sound, ParamManager* params, int32_t button, int32_t which, int32_t pos,
+	                       int32_t* clicks);
+	/// While Glass turns Custom 3: every click is 1 ms, however fast they come
+	bool sliceStartOneMsClicks = false;
 	int32_t calculateKnobPosForModEncoderTurn(deluge::modulation::params::Kind kind, int32_t knobPos, int32_t offset);
 
 	/// Companion: where a gold knob sits now, as a turn of it would read it; INT32_MIN if it has no param

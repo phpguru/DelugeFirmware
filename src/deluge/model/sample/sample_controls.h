@@ -28,6 +28,9 @@ public:
 	bool pitchAndSpeedAreIndependent;
 	bool reversed;
 	bool invertReversed;
+	/// CHOP stretch: when pitch and speed are independent (or the sample STRETCHes to note length), stretch with a
+	/// fixed cycle like an old rack sampler instead of the phase-matched stretcher. Saved only when on.
+	bool chopStretch;
 
 	[[nodiscard]] bool isCurrentlyReversed() const;
 };

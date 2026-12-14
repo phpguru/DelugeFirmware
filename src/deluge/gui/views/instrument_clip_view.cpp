@@ -95,6 +95,7 @@
 #include "playback/playback_handler.h"
 #include "processing/engines/audio_engine.h"
 #include "processing/engines/cv_engine.h"
+#include "processing/sample_slices.h"
 #include "processing/sound/sound_drum.h"
 #include "processing/sound/sound_instrument.h"
 #include "processing/stem_export/stem_export.h"
@@ -5717,7 +5718,21 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
 					    && !modelStackWithNoteRow->getNoteRow()->paramManager.containsAnyMainParamCollections()) {
 						FREEZE_WITH_ERROR("E325"); // Trying to catch an E313 that Vinz got
 					}
+					// AUTOSLICE: a held step sounds the slice it's locked to, not the playhead's
+					bool slicePicked = false;
+					if (drum->type == DrumType::SOUND && deluge::slices::auditionSound == nullptr) {
+						int32_t slice = heldStepSlice(modelStackWithNoteRow, static_cast<SoundDrum*>(drum), yDisplay);
+						if (slice >= 0) {
+							deluge::slices::auditionSound = static_cast<SoundDrum*>(drum);
+							deluge::slices::auditionSlice = slice;
+							slicePicked = true;
+						}
+					}
 					((Kit*)instrument)->beginAuditioningforDrum(modelStackWithNoteRow, drum, velocity, zeroMPEValues);
+					if (slicePicked) {
+						deluge::slices::auditionSound = nullptr;
+						deluge::slices::auditionSlice = -1;
+					}
 				}
 				else {
 					((Kit*)instrument)->endAuditioningForDrum(modelStackWithNoteRow, drum);
@@ -5755,6 +5770,68 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
 		else {
 			((MelodicInstrument*)instrument)->endAuditioningForNote(modelStack, yNote);
 		}
+	}
+}
+
+// AUTOSLICE: the slice a held step on this kit row is locked to, or -1 if no step is held or the row isn't sliced
+int32_t InstrumentClipView::heldStepSlice(ModelStackWithNoteRow* modelStackWithNoteRow, SoundDrum* sound,
+                                          uint8_t yDisplay) {
+	const Source& source = sound->sources[0];
+	if (source.oscType != OscType::SAMPLE || !source.isSliced() || numEditPadPressesPerNoteRowOnScreen[yDisplay] == 0) {
+		return -1;
+	}
+	for (const auto& press : editPadPresses) {
+		if (!press.isActive || press.yDisplay != yDisplay) {
+			continue;
+		}
+		ModelStackWithAutoParam* modelStackWithParam =
+		    modelStackWithNoteRow->addOtherTwoThingsAutomaticallyGivenNoteRow()->getPatchedAutoParamFromId(
+		        deluge::modulation::params::LOCAL_OSC_A_START_OFFSET);
+		if (modelStackWithParam == nullptr || modelStackWithParam->autoParam == nullptr) {
+			return -1;
+		}
+		int32_t value = modelStackWithParam->autoParam->getValueAtPos(press.intendedPos, modelStackWithParam);
+		return deluge::slices::sliceFromPreset(value, source.sliceCount);
+	}
+	return -1;
+}
+
+// AUTOSLICE: Custom 2 turned while a step or audition pad on a sliced row is held: sound the new slice now, while
+// stopped or playing. The note stays on until the pad is let go (reassessAuditionStatus() then ends it).
+void InstrumentClipView::retriggerSliceAudition(const Sound* sound, int32_t slice) {
+	if (getCurrentOutputType() != OutputType::KIT) {
+		return;
+	}
+	InstrumentClip* clip = getCurrentInstrumentClip();
+	for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
+		uint8_t velocity = 255;
+		if (auditionPadIsPressed[yDisplay] && !auditioningSilently) {
+			velocity = getCurrentInstrument()->defaultVelocity;
+		}
+		else if (numEditPadPressesPerNoteRowOnScreen[yDisplay] > 0) {
+			for (const auto& press : editPadPresses) {
+				if (press.isActive && press.yDisplay == yDisplay) {
+					velocity = press.intendedVelocity;
+					break;
+				}
+			}
+		}
+		if (velocity == 255) {
+			continue;
+		}
+		NoteRow* noteRow = clip->getNoteRowOnScreen(yDisplay, currentSong);
+		if (noteRow == nullptr || noteRow->drum != static_cast<const Drum*>(static_cast<const SoundDrum*>(sound))) {
+			continue;
+		}
+		if (lastAuditionedVelocityOnScreen[yDisplay] != 255) {
+			sendAuditionNote(false, yDisplay, 127, 0);
+		}
+		deluge::slices::auditionSound = sound;
+		deluge::slices::auditionSlice = slice;
+		sendAuditionNote(true, yDisplay, velocity, 0);
+		deluge::slices::auditionSound = nullptr;
+		deluge::slices::auditionSlice = -1;
+		lastAuditionedVelocityOnScreen[yDisplay] = velocity;
 	}
 }
 

@@ -22,6 +22,7 @@
 SampleControls::SampleControls() {
 	interpolationMode = InterpolationMode::SMOOTH;
 	pitchAndSpeedAreIndependent = false;
+	chopStretch = false;
 	reversed = false;
 	invertReversed = false;
 }

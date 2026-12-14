@@ -16,10 +16,14 @@
  */
 
 #include "model/sample/sample_holder_for_voice.h"
+#include "definitions.h"
+#include "memory/general_memory_allocator.h"
 #include "model/sample/sample.h"
+#include "processing/sample_slices.h"
 #include "processing/source.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/storage_manager.h"
+#include <algorithm>
 #include <cmath>
 
 #include "io/debug/log.h"
@@ -43,6 +47,7 @@ SampleHolderForVoice::SampleHolderForVoice() {
 }
 
 SampleHolderForVoice::~SampleHolderForVoice() {
+	releaseSliceClusterReasons(true);
 	// We have to unassign reasons here, even though our parent destructor will call unassignAllReasons() - our
 	// overriding of that virtual function won't happen as we've already been destructed!
 	for (int32_t l = 0; l < kMaxNumClustersLoadedAhead; l++) {
@@ -54,6 +59,7 @@ SampleHolderForVoice::~SampleHolderForVoice() {
 
 void SampleHolderForVoice::unassignAllClusterReasons(bool beingDestructed) {
 	SampleHolder::unassignAllClusterReasons(beingDestructed);
+	releaseSliceClusterReasons(beingDestructed);
 	for (int32_t l = 0; l < kMaxNumClustersLoadedAhead; l++) {
 		if (clustersForLoopStart[l]) {
 			// Happened to me while auto-pilot testing, I think
@@ -115,6 +121,128 @@ void SampleHolderForVoice::claimClusterReasons(bool reversed, int32_t clusterLoa
 				clustersForLoopStart[l] = nullptr;
 			}
 		}
+	}
+
+	claimSliceClusterReasons(reversed, clusterLoadInstruction);
+}
+
+// AUTOSLICE: hold the first Clusters of every slice, as a start marker does for its own start
+PLACE_SDRAM_TEXT void SampleHolderForVoice::claimSliceClusterReasons(bool reversed, int32_t clusterLoadInstruction) {
+	if (sliceCount < 2 || !audioFile) {
+		releaseSliceClusterReasons(false);
+		return;
+	}
+	constexpr int32_t kPerSlice = 2;
+	if (sliceClusters_ == nullptr) {
+		constexpr uint32_t kBytes = sizeof(Cluster*) * kPerSlice * deluge::slices::kMaxSlices;
+		sliceClusters_ = static_cast<Cluster**>(GeneralMemoryAllocator::get().allocLowSpeed(kBytes));
+		if (sliceClusters_ == nullptr) {
+			return; // No memory: slices still play, just maybe late the first time
+		}
+		std::fill_n(sliceClusters_, kPerSlice * deluge::slices::kMaxSlices, nullptr);
+	}
+
+	Sample* sample = static_cast<Sample*>(audioFile);
+	int32_t bytesPerSample = sample->numChannels * sample->byteDepth;
+	int32_t playDirection = reversed ? -1 : 1;
+	for (int32_t i = 0; i < deluge::slices::kMaxSlices; i++) {
+		Cluster** clusters = &sliceClusters_[i * kPerSlice];
+		if (i >= sliceCount) {
+			for (int32_t l = 0; l < kPerSlice; l++) {
+				if (clusters[l] != nullptr) {
+					audioFileManager.removeReasonFromCluster(*clusters[l], "E931");
+					clusters[l] = nullptr;
+				}
+			}
+			continue;
+		}
+		uint32_t sliceStart;
+		uint32_t sliceEnd;
+		getSliceBounds(i, &sliceStart, &sliceEnd);
+		int64_t startSample = reversed ? static_cast<int64_t>(sliceEnd) - 1 : sliceStart;
+		startSample = std::clamp<int64_t>(startSample, 0, std::max<int64_t>(0, sample->lengthInSamples - 1));
+		uint32_t startByte = sample->audioDataStartPosBytes + static_cast<uint32_t>(startSample) * bytesPerSample;
+		claimClusterReasonsForMarker(clusters, startByte, playDirection, clusterLoadInstruction, kPerSlice);
+	}
+}
+
+// AUTOSLICE: shortest a slice can get when Custom 3 moves its start later
+constexpr int32_t kMinSliceSamples = 64;
+
+void SampleHolderForVoice::getSliceBounds(int32_t s, uint32_t* sliceStart, uint32_t* sliceEnd) {
+	int32_t n = std::max<int32_t>(sliceCount, 1);
+	deluge::slices::sliceBounds(s, n, startPos, static_cast<uint32_t>(getEndPos()), sliceStart, sliceEnd);
+	int32_t move = getSliceStartMove(s);
+	if (move != 0) {
+		int64_t moved = static_cast<int64_t>(*sliceStart) + move;
+		int64_t latest = static_cast<int64_t>(*sliceEnd) - kMinSliceSamples;
+		moved = std::min(moved, latest);
+		*sliceStart = static_cast<uint32_t>(std::max<int64_t>(moved, 0));
+	}
+}
+
+PLACE_SDRAM_TEXT int32_t SampleHolderForVoice::setSliceStartMove(int32_t s, int32_t samples, bool clamp) {
+	if (s < 0 || s >= deluge::slices::kMaxSlices) {
+		return 0;
+	}
+	if (clamp) {
+		// Up to one slice either way, never before the file's first sample
+		uint32_t sliceStart;
+		uint32_t sliceEnd;
+		int32_t n = std::max<int32_t>(sliceCount, 1);
+		deluge::slices::sliceBounds(s, n, startPos, static_cast<uint32_t>(getEndPos()), &sliceStart, &sliceEnd);
+		int32_t sliceLength = static_cast<int32_t>(sliceEnd - sliceStart);
+		int32_t earliest = -std::min<int32_t>(sliceLength, static_cast<int32_t>(sliceStart));
+		int32_t latest = std::max<int32_t>(sliceLength - kMinSliceSamples, 0);
+		samples = std::clamp<int32_t>(samples, earliest, latest);
+	}
+
+	if (sliceStartMoves_ == nullptr) {
+		if (samples == 0) {
+			return 0;
+		}
+		constexpr uint32_t kBytes = sizeof(int32_t) * deluge::slices::kMaxSlices;
+		sliceStartMoves_ = static_cast<int32_t*>(GeneralMemoryAllocator::get().allocLowSpeed(kBytes));
+		if (sliceStartMoves_ == nullptr) {
+			return 0;
+		}
+		std::fill_n(sliceStartMoves_, deluge::slices::kMaxSlices, int32_t{0});
+	}
+	sliceStartMoves_[s] = samples;
+	return samples;
+}
+
+PLACE_SDRAM_TEXT void SampleHolderForVoice::clearSliceStartMoves() {
+	if (sliceStartMoves_ != nullptr) {
+		GeneralMemoryAllocator::get().dealloc(sliceStartMoves_);
+		sliceStartMoves_ = nullptr;
+	}
+}
+
+PLACE_SDRAM_TEXT bool SampleHolderForVoice::hasSliceStartMoves() const {
+	if (sliceStartMoves_ == nullptr) {
+		return false;
+	}
+	return std::any_of(sliceStartMoves_, sliceStartMoves_ + deluge::slices::kMaxSlices,
+	                   [](int32_t move) { return move != 0; });
+}
+
+PLACE_SDRAM_TEXT void SampleHolderForVoice::releaseSliceClusterReasons(bool freeMemory) {
+	if (freeMemory) {
+		clearSliceStartMoves();
+	}
+	if (sliceClusters_ == nullptr) {
+		return;
+	}
+	for (int32_t l = 0; l < 2 * deluge::slices::kMaxSlices; l++) {
+		if (sliceClusters_[l] != nullptr) {
+			audioFileManager.removeReasonFromCluster(*sliceClusters_[l], "E932");
+			sliceClusters_[l] = nullptr;
+		}
+	}
+	if (freeMemory) {
+		GeneralMemoryAllocator::get().dealloc(sliceClusters_);
+		sliceClusters_ = nullptr;
 	}
 }
 
@@ -182,6 +310,7 @@ void SampleHolderForVoice::sampleBeenSet(bool reversed, bool manuallySelected) {
 
 	// If we're here as a result of the user having manually selected a new file, set up loop points
 	if (manuallySelected) {
+		clearSliceStartMoves(); // AUTOSLICE: start moves belonged to the old file
 		loopStartPos = 0;
 		loopEndPos = 0;
 

@@ -18,6 +18,7 @@
 #pragma once
 
 #include "model/sample/sample_holder.h"
+#include "processing/sample_slices.h"
 #include "util/phase_increment_fine_tuner.h"
 
 class Source;
@@ -54,6 +55,31 @@ public:
 	uint32_t endMSec;
 
 	[[nodiscard]] uint32_t loopLength() const { return loopEndPos - loopStartPos; }
+
+	/// AUTOSLICE: the owning Source's slice count (0 = off), so the start of every slice stays in RAM. A slice that
+	/// isn't loaded yet would start late when a step jumps to it.
+	uint8_t sliceCount = 0;
+	void releaseSliceClusterReasons(bool freeMemory);
+	/// Slice s's playback window in samples: its even share of the region, start moved by Custom 3
+	void getSliceBounds(int32_t s, uint32_t* sliceStart, uint32_t* sliceEnd);
+	/// Custom 3: how far slice s's start is moved, in samples (negative = earlier). Every step on that slice hears it
+	[[nodiscard]] int32_t getSliceStartMove(int32_t s) const {
+		return (sliceStartMoves_ != nullptr && s >= 0 && s < deluge::slices::kMaxSlices) ? sliceStartMoves_[s] : 0;
+	}
+	/// Clamped so the slice keeps some length and never starts before the file (unless loading, when the region
+	/// isn't known yet: getSliceBounds() clamps again on use). Returns the move kept
+	int32_t setSliceStartMove(int32_t s, int32_t samples, bool clamp = true);
+	void clearSliceStartMoves();
+	[[nodiscard]] bool hasSliceStartMoves() const;
+	/// After a start move: keep the new slice starts in RAM
+	void reclaimSliceClusters(bool reversed) { claimSliceClusterReasons(reversed, CLUSTER_ENQUEUE); }
+
+private:
+	void claimSliceClusterReasons(bool reversed, int32_t clusterLoadInstruction);
+	/// Two Clusters per slice (as many as a start marker holds), made on the external heap only when sliced
+	Cluster** sliceClusters_ = nullptr;
+	/// One per slice, made on the external heap only once a start is moved
+	int32_t* sliceStartMoves_ = nullptr;
 
 protected:
 	void sampleBeenSet(bool reversed, bool manuallySelected) override;

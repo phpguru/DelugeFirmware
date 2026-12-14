@@ -171,4 +171,6 @@ private:
 	void setupPorta(const Sound& sound);
 	int32_t combineExpressionValues(const Sound& sound, int32_t expressionDimension) const;
 	void applyStartOffsetToGuide(VoiceSamplePlaybackGuide& guide, const Source& source, int32_t startOffsetParam);
+	void applySliceToGuide(VoiceSamplePlaybackGuide& guide, const Source& source, int32_t startOffsetParam,
+	                       const Sound& sound);
 };

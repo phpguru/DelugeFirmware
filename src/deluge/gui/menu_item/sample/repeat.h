@@ -66,6 +66,7 @@ public:
 					else if (source->repeatMode == SampleRepeatMode::STRETCH) {
 						soundDrum->killAllVoices();
 						source->sampleControls.pitchAndSpeedAreIndependent = false;
+						source->sampleControls.chopStretch = false;
 					}
 
 					if (current_value == SampleRepeatMode::ONCE) {
@@ -89,6 +90,7 @@ public:
 			else if (source.repeatMode == SampleRepeatMode::STRETCH) {
 				soundEditor.currentSound->killAllVoices();
 				source.sampleControls.pitchAndSpeedAreIndependent = false;
+				source.sampleControls.chopStretch = false;
 			}
 
 			if (kit != nullptr && current_value == SampleRepeatMode::ONCE) {

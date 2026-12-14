@@ -16,6 +16,7 @@
  */
 
 #include "processing/source.h"
+#include "definitions.h"
 #include "definitions_cxx.hpp"
 #include "dsp/dx/engine.h"
 #include "gui/ui/browser/sample_browser.h"
@@ -23,6 +24,7 @@
 #include "memory/memory_allocator_interface.h"
 #include "model/sample/sample.h"
 #include "processing/engines/audio_engine.h"
+#include "processing/sample_slices.h"
 #include "processing/sound/sound.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/cluster/cluster.h"
@@ -141,6 +143,28 @@ Error Source::loadAllSamples(bool mayActuallyReadFiles) {
 	return Error::NONE;
 }
 
+// AUTOSLICE. Only for a SAMPLE source: the holders' Clusters are claimed again for the new slice starts
+PLACE_SDRAM_TEXT void Source::setSliceCount(int32_t count) {
+	int32_t oldCount = sliceCount;
+	sliceCount = (count >= 2) ? std::min<int32_t>(count, deluge::slices::kMaxSlices) : 0;
+	for (int32_t e = 0; e < ranges.getNumElements(); e++) {
+		MultiRange* range = ranges.getElement(e);
+		AudioFileHolder* fileHolder = range->getAudioFileHolder();
+		if (oscType != OscType::SAMPLE || ranges.elementSize != sizeof(MultisampleRange)) {
+			continue;
+		}
+		auto* holder = static_cast<SampleHolderForVoice*>(fileHolder);
+		holder->sliceCount = sliceCount;
+		// A new slice count puts every slice start back on the even grid (Custom 3 moves were for the old slices)
+		if (sliceCount != oldCount) {
+			holder->clearSliceStartMoves();
+		}
+		if (holder->audioFile) {
+			holder->claimClusterReasons(sampleControls.isCurrentlyReversed());
+		}
+	}
+}
+
 // Only to be called if already determined that oscType == OscType::SAMPLE
 void Source::setReversed(bool newReversed) {
 	sampleControls.reversed = newReversed;
@@ -236,6 +260,8 @@ void Source::doneReadingFromFile(Sound* sound) {
 			else {
 				range->sampleHolder.recalculateFineTuner();
 			}
+			// AUTOSLICE: the holders keep every slice start in RAM once the sample loads
+			range->sampleHolder.sliceCount = isActualSampleOscillator ? sliceCount : 0;
 		}
 	}
 

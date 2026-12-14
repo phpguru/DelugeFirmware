@@ -36,9 +36,15 @@ public:
 		return getCurrentAudioClip() != nullptr || isSampleModeSample(modControllable, source_id_);
 	}
 
+	// 0 LINKED, 1 INDP, 2 CHOP (independent, stretched with the old-sampler cycle)
+	static void apply(SampleControls& sampleControls, int32_t value) {
+		sampleControls.pitchAndSpeedAreIndependent = (value != 0);
+		sampleControls.chopStretch = (value == 2);
+	}
+
 	void readCurrentValue() override {
 		const auto& sampleControls = getCurrentSampleControls(source_id_);
-		setValue(sampleControls.pitchAndSpeedAreIndependent);
+		setValue(!sampleControls.pitchAndSpeedAreIndependent ? 0 : sampleControls.chopStretch ? 2 : 1);
 	}
 
 	void writeCurrentValue() override {
@@ -51,23 +57,28 @@ public:
 				if (thisDrum->type == DrumType::SOUND) {
 					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
 					Source* source = &soundDrum->sources[source_id_];
-					source->sampleControls.pitchAndSpeedAreIndependent = this->getValue();
+					apply(source->sampleControls, this->getValue());
 				}
 			}
 		}
 		// Or, the normal case of just one sound
 		else {
 			auto& sampleControls = getCurrentSampleControls(source_id_);
-			sampleControls.pitchAndSpeedAreIndependent = this->getValue();
+			apply(sampleControls, this->getValue());
 		}
 	}
 
 	deluge::vector<std::string_view> getOptions(OptType optType) override {
 		(void)optType;
-		return {l10n::getView(l10n::String::STRING_FOR_LINKED), l10n::getView(l10n::String::STRING_FOR_INDEPENDENT)};
+		return {l10n::getView(l10n::String::STRING_FOR_LINKED), l10n::getView(l10n::String::STRING_FOR_INDEPENDENT),
+		        l10n::getView(l10n::String::STRING_FOR_CHOP)};
 	}
 
 	void renderInHorizontalMenu(const SlotPosition& slot) override {
+		if (getValue() == 2) {
+			Selection::renderInHorizontalMenu(slot); // CHOP: the word, there's no icon for it
+			return;
+		}
 		const Icon& icon = getValue() ? OLED::crossedOutKeyboardIcon : OLED::keyboardIcon;
 		OLED::main.drawIconCentered(icon, slot.start_x, slot.width, slot.start_y - 1);
 	}
@@ -77,7 +88,7 @@ public:
 		label.append(option);
 	}
 
-	[[nodiscard]] bool isToggle() override { return true; }
+	[[nodiscard]] bool isToggle() override { return false; }
 
 private:
 	uint8_t source_id_;

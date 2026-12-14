@@ -75,8 +75,20 @@ public:
 	deluge::memory::LazyBlock<deluge::dsp::drum_synth::Patch> drumPatch_;
 	SampleRepeatMode repeatMode;
 
+	/// True when this source's sample stretches with the CHOP cycle stretcher (see SampleControls::chopStretch)
+	[[nodiscard]] bool isChopStretch() const {
+		return oscType == OscType::SAMPLE && sampleControls.chopStretch
+		       && (sampleControls.pitchAndSpeedAreIndependent || repeatMode == SampleRepeatMode::STRETCH);
+	}
+
 	int8_t timeStretchAmount;
-	bool offsetWraps{true}; // When true, start offset wraps the playhead around the sample; when false, it clamps
+	bool offsetWraps : 1 {true}; // When true, start offset wraps the playhead around the sample; when false, it clamps
+	/// AUTOSLICE: 0 = off, else how many even slices osc 1's sample region is split into (2 to 64). The start offset
+	/// param then picks the slice. In the offset byte's spare bits: a kit row's Sound has no room to spare.
+	uint8_t sliceCount : 7 {0};
+	[[nodiscard]] bool isSliced() const { return sliceCount >= 2; }
+	/// Set the slice count and tell the sample holders, which keep the start of every slice in RAM
+	void setSliceCount(int32_t count);
 
 	int16_t defaultRangeI; // -1 means none yet
 

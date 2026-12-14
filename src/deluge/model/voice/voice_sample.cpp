@@ -309,7 +309,7 @@ bool VoiceSample::fudgeTimeStretchingToAvoidClick(Sample* sample, SamplePlayback
 // Returns false if becoming unassigned now
 bool VoiceSample::weShouldBeTimeStretchingNow(Sample* sample, SamplePlaybackGuide* guide, int32_t numSamples,
                                               int32_t phaseIncrement, int32_t timeStretchRatio, int32_t playDirection,
-                                              int32_t priorityRating, LoopType loopingType) {
+                                              int32_t priorityRating, LoopType loopingType, bool chopMode) {
 
 	// If not set up yet, do it
 	if (!timeStretcher) {
@@ -325,7 +325,7 @@ bool VoiceSample::weShouldBeTimeStretchingNow(Sample* sample, SamplePlaybackGuid
 		int32_t playSample = divide_round_negative(playByte, sample->numChannels * sample->byteDepth);
 
 		timeStretcher->init(sample, this, guide, (int64_t)playSample << 24, sample->numChannels, phaseIncrement,
-		                    timeStretchRatio, playDirection, priorityRating, 0, loopingType);
+		                    timeStretchRatio, playDirection, priorityRating, 0, loopingType, chopMode);
 		bool success = reassessReassessmentLocation(
 		    guide, sample,
 		    priorityRating); // Got to - because time stretching affects the SampleLowLevelReader's adherence to markers
@@ -419,7 +419,12 @@ bool VoiceSample::render(SamplePlaybackGuide* guide, int32_t* __restrict__ outpu
                          Sample* sample, int32_t sampleSourceNumChannels, LoopType loopingType, int32_t phaseIncrement,
                          int32_t timeStretchRatio, int32_t amplitude, int32_t amplitudeIncrement,
                          int32_t interpolationBufferSize, InterpolationMode desiredInterpolationMode,
-                         int32_t priorityRating) {
+                         int32_t priorityRating, bool chopMode) {
+
+	// CHOP can be switched while a sample plays: the next hop follows it
+	if (timeStretcher && timeStretcher->chopAllowed) {
+		timeStretcher->chopMode = chopMode;
+	}
 
 	int32_t playDirection = guide->playDirection;
 
@@ -445,7 +450,7 @@ bool VoiceSample::render(SamplePlaybackGuide* guide, int32_t* __restrict__ outpu
 			if (needToAvoidClick) {
 
 				success = weShouldBeTimeStretchingNow(sample, guide, numSamples, phaseIncrement, timeStretchRatio,
-				                                      playDirection, priorityRating, loopingType);
+				                                      playDirection, priorityRating, loopingType, chopMode);
 				if (!success) {
 					return false;
 				}
@@ -495,7 +500,7 @@ bool VoiceSample::render(SamplePlaybackGuide* guide, int32_t* __restrict__ outpu
 					// cohesively until it's ultimately dealt with.
 
 					success = weShouldBeTimeStretchingNow(sample, guide, numSamples, phaseIncrement, timeStretchRatio,
-					                                      playDirection, priorityRating, loopingType);
+					                                      playDirection, priorityRating, loopingType, chopMode);
 					if (!success) {
 						return false;
 					}
@@ -539,7 +544,7 @@ bool VoiceSample::render(SamplePlaybackGuide* guide, int32_t* __restrict__ outpu
 				return true;
 			}
 			bool stillGoing = weShouldBeTimeStretchingNow(sample, guide, numSamples, phaseIncrement, timeStretchRatio,
-			                                              playDirection, priorityRating, loopingType);
+			                                              playDirection, priorityRating, loopingType, chopMode);
 			if (!stillGoing) {
 				return false;
 			}

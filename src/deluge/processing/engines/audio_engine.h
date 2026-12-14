@@ -216,6 +216,9 @@ extern bool inputMonitoringWarmedUp;
 extern bool usbInputMonitoredByTrack;
 extern bool mustUpdateReverbParamsBeforeNextRender;
 extern bool bypassCulling;
+/// CHOP stretch cycle length (hundredths of a ms) for the Sound or AudioClip rendering right now. Each one sets it
+/// before its voices render, so their time stretchers read their own value when they hop.
+extern int32_t chopLengthTimes100;
 extern uint32_t i2sTXBufferPos;
 extern uint32_t i2sRXBufferPos;
 extern int32_t cpuDireness;

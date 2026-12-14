@@ -223,6 +223,14 @@ for i in range(2):
             name="STRING_FOR_OFFSET_WRAP",
             available_when=_available_txt,
         ),
+        Menu(
+            "sample::Slices",
+            f"sample{i}SlicesMenu",
+            ["{name}", f"{i}"],
+            "oscillator/sample/slices.md",
+            name="STRING_FOR_SLICES",
+            available_when=_available_txt,
+        ),
     ]
 
     volumes.append(

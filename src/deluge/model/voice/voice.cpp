@@ -57,6 +57,7 @@
 #include <new>
 
 #include "processing/engines/cpu_meter.h"
+#include "processing/sample_slices.h"
 #include "processing/sound/drum_synth_params.h"
 
 extern "C" {
@@ -109,6 +110,40 @@ void Voice::unassignStuff(bool deletingSong) {
 			unisonParts[u].sources[s].unassign(deletingSong);
 		}
 	}
+}
+
+// AUTOSLICE: play just one slice of the sample region. The start offset param's final value picks it (one sample
+// length = 2^30), unless the UI is retriggering a held step or audition pad, which says which slice it wants.
+// Loop markers are ignored: LOOP mode loops the slice.
+[[gnu::noinline]] void Voice::applySliceToGuide(VoiceSamplePlaybackGuide& guide, const Source& source,
+                                                int32_t startOffsetParam, const Sound& sound) {
+	applyStartOffsetToGuide(guide, source, 0); // Clears any offset state left from an earlier note
+
+	auto* holder = static_cast<SampleHolderForVoice*>(guide.audioFileHolder);
+	Sample* sample = static_cast<Sample*>(holder->audioFile);
+	int32_t n = source.sliceCount;
+	int32_t slice = (deluge::slices::auditionSound == &sound && deluge::slices::auditionSlice >= 0)
+	                    ? std::min(deluge::slices::auditionSlice, n - 1)
+	                    : deluge::slices::sliceFromFinal(startOffsetParam, n);
+
+	uint32_t sliceStart;
+	uint32_t sliceEnd;
+	holder->getSliceBounds(slice, &sliceStart, &sliceEnd); // Custom 3 may have moved the start
+	if (sliceEnd <= sliceStart) {
+		return;
+	}
+	int32_t bytesPerSample = sample->numChannels * sample->byteDepth;
+	uint32_t base = sample->audioDataStartPosBytes;
+	if (guide.playDirection == 1) {
+		guide.startPlaybackAtByte = base + sliceStart * bytesPerSample;
+		guide.endPlaybackAtByte = base + sliceEnd * bytesPerSample;
+	}
+	else {
+		guide.startPlaybackAtByte = base + (sliceEnd - 1) * bytesPerSample;
+		guide.endPlaybackAtByte = base + (static_cast<int64_t>(sliceStart) - 1) * bytesPerSample;
+	}
+	guide.loopStartPlaybackAtByte = guide.startPlaybackAtByte;
+	guide.loopEndPlaybackAtByte = 0;
 }
 
 // Shift the guide's playback window by the start offset param (bipolar, full scale = one sample length). With
@@ -449,7 +484,13 @@ activenessDetermined:
 			int32_t startOffsetParam = paramFinalValues[params::LOCAL_OSC_A_START_OFFSET + s];
 			lastAppliedStartOffset[s] = startOffsetParam;
 			startOffsetSettleSamples[s] = 0;
-			applyStartOffsetToGuide(guides[s], *source, startOffsetParam);
+			// AUTOSLICE: on osc 1, the same param picks a slice instead
+			if (s == 0 && source->isSliced() && source->repeatMode != SampleRepeatMode::STRETCH) [[unlikely]] {
+				applySliceToGuide(guides[s], *source, startOffsetParam, sound);
+			}
+			else {
+				applyStartOffsetToGuide(guides[s], *source, startOffsetParam);
+			}
 
 			// if (source->repeatMode == SampleRepeatMode::STRETCH) samplesLateHere = 0;
 		}
@@ -2352,6 +2393,7 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
 	// Live offset update: if the start offset param changed since note-on (or last update), update playback so the
 	// change is audible immediately. Only for looping modes - one-shots just take the new offset at the next note.
 	if (sound.sources[s].oscType == OscType::SAMPLE && guides[s].audioFileHolder
+	    && !(s == 0 && sound.sources[s].isSliced())
 	    && (sound.sources[s].repeatMode == SampleRepeatMode::LOOP
 	        || sound.sources[s].repeatMode == SampleRepeatMode::STRETCH)) {
 		int32_t currentOffset = paramFinalValues[params::LOCAL_OSC_A_START_OFFSET + s];
@@ -2710,10 +2752,11 @@ dontUseCache: {}
 			// increments for the hop crossfades with the overall voice ones, and having multiple crossfading hops write
 			// directly to the osc buffer).
 
-			bool stillActive = voiceSample->render(
-			    &guides[s], renderBuffer, numSamples, sample, numChannels, loopingType, phaseIncrement,
-			    timeStretchRatio, sourceAmplitude, amplitudeIncrement, interpolationBufferSize,
-			    sound.sources[s].sampleControls.interpolationMode, getPriorityRating());
+			bool stillActive =
+			    voiceSample->render(&guides[s], renderBuffer, numSamples, sample, numChannels, loopingType,
+			                        phaseIncrement, timeStretchRatio, sourceAmplitude, amplitudeIncrement,
+			                        interpolationBufferSize, sound.sources[s].sampleControls.interpolationMode,
+			                        getPriorityRating(), sound.sources[s].isChopStretch());
 
 			if (stereoUnison) {
 				if (numChannels == 2) {

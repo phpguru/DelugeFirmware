@@ -788,6 +788,48 @@ Here is a list of features that have been added to the firmware as a list, group
 
 - (#3213) <Badge text="c1.3" variant="tip" /> A new option, 'Launch Exclusively', isolates a clip section from all other launch activity. This option is found to the left of option 'Launch non-exclusively' when selecting the section's number of repetitions. As a complement to non-exclusive sections that arm and turn off when another section is launched, exclusive sections remain independant and continue playing.
 
+### 4.2.11 - CHOP time stretch (Bribeluge v1.74)
+
+- An old-sampler style time stretch for samples and audio clips. Instead of hiding the stretch, CHOP repeats or skips a
+  fixed slice of the sample, like a late-80s rack sampler, so slowed-down loops chatter and sped-up ones stutter.
+  - **PITCH/SPEED** now has a third value: `LINKED`, `INDP`, `CHOP` (7SEG `CHOP`). CHOP keeps pitch and speed
+    independent, like INDP, and swaps in the chop stretch. Repeat mode `STRETCH` works with it too; leaving STRETCH
+    turns CHOP off.
+  - **Chop length**, 8 to 50 ms (default 24 ms): press the PITCH/SPEED pad a second time on a CHOP sample or audio clip.
+    8 ms chatters, 50 ms smears. It is a param, so it records as automation
+    and can be learned to a gold knob on synths and kit rows. One chop length per sound.
+  - CHOP can be switched on and off while the sample plays; the next slice follows. Bitcrush and decimation are
+    untouched.
+  - Songs and presets save `chopStretch` only when CHOP is on and `chopLength` only when it has been moved, so older
+    files load and sound the same. Stock firmware opens a CHOP sample as INDP.
+  - CPU: the same as INDP stretch or a little less (measured with 1 to 16 stretching rows).
+  - Built on alphaminus's DelugeFirmwareAkaiStyle (GPL-3.0) and the upstream time stretch hop fixes (#5273, #5292) by
+    m-m-adams. Not affiliated with Akai.
+
+### 4.2.12 - AUTOSLICE (Bribeluge v1.75)
+
+- Split a sample into even slices inside one kit row (or a synth's OSC1 sample) and pick the slice per step, without
+  stopping playback and without the slicer's save step. Nothing is cut or written to the card.
+  - **SLICES**: SHIFT + the pulse width pad opens start offset as before; press the pad again for SLICES (the pad
+    blinks yellow). Turn SELECT to pick OFF or 2 to 64 (the first click up from OFF picks 16), press SELECT to slice.
+    BACK leaves the slicing as it was. Change it at any time, even while playing.
+  - **Custom 2 = SLICE**, one slice per click (7SEG `S 5`, OLED `Slice 5/16`). Hold a step and turn it to lock that
+    step to a slice; hold the row's audition pad and turn it to play through the slices. Locks are stored as a place
+    in the sample, so a step on slice 9 of 16 plays slice 5 of 8 after a reslice.
+  - **Custom 3 = slice start**: moves the start of the held step's slice (or the row's current slice), and every step
+    on that slice hears it. 1 ms a click turned slowly, 5 ms briskly, 20 ms spun fast, up to one slice either way
+    (7SEG `+12`, `+1.25` past a second). A new slice count, or a new file in the row, puts every start back.
+  - **Custom 1 = pitch**, one semitone a click, +-24. Hold a step for a pitch lock.
+  - Each slice plays to its own end; new steps on a sliced row are one slice long. STRETCH repeat mode ignores
+    slicing. Every slice start is kept loaded so any slice can start straight away.
+  - Songs and presets save `sliceCount` and `sliceStarts` only when used, so older files load and sound the same.
+    Stock firmware plays a sliced row's whole sample.
+  - CPU: a sliced row costs the same as a plain sample row (measured with 1 to 16 rows). Includes the upstream slicer
+    fixes #5452 and #5454.
+  - Bribeluge Glass (v1.76): on a sliced row the gold knobs read `Slice of 16` with the slice number,
+    `Slice 5 start ms` with the move, and `Pitch (semitones)`. Dragging them on the tablet moves whole slices,
+    milliseconds and semitones, as the hardware knobs do.
+
 ## 4.3 - Instrument Clip View - General Features
 
 These features were added to the Instrument Clip View and affect Synth, Kit and MIDI instrument clip types.

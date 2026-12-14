@@ -25,6 +25,7 @@
 #include "gui/menu_item/randomizer/midi_cv/spread_velocity.h"
 #include "gui/menu_item/randomizer/randomizer_lock.h"
 #include "gui/menu_item/sample/end.h"
+#include "gui/menu_item/sample/slices.h"
 #include "gui/menu_item/sample/start.h"
 #include "gui/menu_item/sample/start_offset.h"
 #include "gui/menu_item/sequence/direction.h"
@@ -35,11 +36,15 @@
 #include "gui/menu_item/usb/routing.h"
 
 namespace deluge::gui::menu_item {
+class UnpatchedParam;
 class HorizontalMenu;
 class HorizontalMenuGroup;
 class HorizontalMenuContainer;
 } // namespace deluge::gui::menu_item
 
+/// "Chop length" in ms: the CRUSH shortcut opens it on CHOP samples and audio clips
+extern MenuItem* chopLengthMenu;
+extern gui::menu_item::UnpatchedParam bitcrushMenu;
 extern gui::menu_item::patched_param::IntegerNonFM noiseMenu;
 extern gui::menu_item::usb::Send usbSendMenu;
 extern gui::menu_item::usb::Main usbMainMenu;
@@ -53,6 +58,7 @@ extern gui::menu_item::sample::Start sample1StartMenu;
 extern gui::menu_item::sample::End sample0EndMenu;
 extern gui::menu_item::sample::End sample1EndMenu;
 extern gui::menu_item::sample::StartOffset sample0StartOffsetMenu;
+extern gui::menu_item::sample::Slices sample0SlicesMenu;
 extern gui::menu_item::sample::StartOffset sample1StartOffsetMenu;
 extern gui::menu_item::osc::AudioRecorder sample0RecorderMenu;
 extern gui::menu_item::osc::AudioRecorder sample1RecorderMenu;
@@ -149,6 +155,8 @@ extern MenuItem* paramShortcutsForSoundsSecondLayer[kDisplayWidth][kDisplayHeigh
 MenuItem* globalDelaySecondLayer(MenuItem const* item);
 /// The delay amount / rate pad item that delay feedback / tone sit under, or nullptr
 MenuItem* globalDelayFirstLayer(MenuItem const* item);
+/// The PITCH/SPEED menu of either sample source (pressed twice on CHOP it opens Chop length)
+bool isPitchSpeedMenu(MenuItem const* item);
 class Sound;
 namespace deluge::dsp::drum_synth {
 enum class Engine : uint8_t;

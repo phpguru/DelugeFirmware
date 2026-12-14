@@ -197,6 +197,8 @@ enum UnpatchedShared : ParamType {
 	UNPATCHED_DELAY_TONE,
 	/// Saturation drive, off at the bottom. The curve is a setting (SaturationSettings::type).
 	UNPATCHED_SATURATION,
+	/// CHOP stretch cycle length, 8-50 ms. The CRUSH knob turns it while a sample is in CHOP (see chop_stretch.h).
+	UNPATCHED_CHOP_LENGTH,
 	// Arp
 	UNPATCHED_FIRST_ARP_PARAM,
 	UNPATCHED_ARP_GATE = UNPATCHED_FIRST_ARP_PARAM,

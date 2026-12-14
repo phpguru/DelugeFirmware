@@ -19,6 +19,7 @@
 #include "definitions_cxx.hpp"
 #include "dsp/dx/engine.h"
 #include "dsp/oscillators/chip.h"
+#include "dsp/timestretch/chop_stretch.h"
 #include "gui/l10n/l10n.h"
 #include "gui/ui/root_ui.h"
 #include "gui/ui/sound_editor.h"
@@ -55,6 +56,7 @@
 #include "modulation/patch/patcher.h"
 #include "playback/playback_handler.h"
 #include "processing/engines/audio_engine.h"
+#include "processing/sample_slices.h"
 #include "processing/sound/sound_instrument.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/flash_storage.h"
@@ -2625,6 +2627,10 @@ int32_t Sound::hasCutOrLoopModeSamples(ParamManagerForTimeline* paramManager, in
 				*anyLooping = true;
 			}
 			int32_t length = sources[s].getLengthInSamplesAtSystemSampleRate(note);
+			// AUTOSLICE: a new step on a sliced row is one slice long
+			if (s == 0 && sources[s].isSliced()) {
+				length /= sources[s].sliceCount;
+			}
 
 			// TODO: need a bit here to take into account the fact that the note pitch may well have lengthened or
 			// shortened the sample
@@ -3032,6 +3038,12 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
 
 	// The voices and the 303 read it from here
 	setSaturationDriveFromParams(paramManager);
+
+	// CHOP samples: their time stretchers read the cycle length from here when they hop
+	if (sources[0].sampleControls.chopStretch || sources[1].sampleControls.chopStretch) {
+		AudioEngine::chopLengthTimes100 = deluge::dsp::timestretch::chop::paramToWindowTimes100(
+		    paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_CHOP_LENGTH));
+	}
 
 	// Do global LFO
 	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
@@ -4415,9 +4427,39 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
 			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
 			reader.exitTag("timeStretchAmount");
 		}
+		else if (!strcmp(tagName, "chopStretch")) {
+			source->sampleControls.chopStretch = reader.readTagOrAttributeValueInt();
+			reader.exitTag("chopStretch");
+		}
 		else if (!strcmp(tagName, "offsetWraps")) {
 			source->offsetWraps = reader.readTagOrAttributeValueInt();
 			reader.exitTag("offsetWraps");
+		}
+		else if (!strcmp(tagName, "sliceStarts")) {
+			// AUTOSLICE: written after fileName, so osc 1's one sample range exists by now
+			uint8_t bytes[4 * deluge::slices::kMaxSlices];
+			int32_t numBytes = reader.readTagOrAttributeValueHexBytes(bytes, sizeof(bytes));
+			// Four bytes per slice; test4 songs wrote two (the slice count is read by now, so the length tells)
+			int32_t bytesPerSlice = (source->sliceCount >= 2 && numBytes == 2 * source->sliceCount) ? 2 : 4;
+			if (source->oscType == OscType::SAMPLE && source->ranges.elementSize == sizeof(MultisampleRange)
+			    && source->ranges.getNumElements() == 1) {
+				auto* range = static_cast<MultisampleRange*>(source->ranges.getElement(0));
+				for (int32_t i = 0; i < numBytes / bytesPerSlice; i++) {
+					const uint8_t* b = &bytes[bytesPerSlice * i];
+					int32_t move = (bytesPerSlice == 2) ? static_cast<int16_t>((b[0] << 8) | b[1])
+					                                    : static_cast<int32_t>((static_cast<uint32_t>(b[0]) << 24)
+					                                                           | (b[1] << 16) | (b[2] << 8) | b[3]);
+					if (move != 0) {
+						range->sampleHolder.setSliceStartMove(i, move, false); // Region not read yet
+					}
+				}
+			}
+			reader.exitTag("sliceStarts");
+		}
+		else if (!strcmp(tagName, "sliceCount")) {
+			int32_t count = reader.readTagOrAttributeValueInt();
+			source->sliceCount = (count >= 2) ? std::min<int32_t>(count, deluge::slices::kMaxSlices) : 0;
+			reader.exitTag("sliceCount");
 		}
 		else if (!strcmp(tagName, "bsDensity")) {
 			source->bsDensity = std::clamp<int32_t>(reader.readTagOrAttributeValueInt(), 1, 9);
@@ -4694,6 +4736,13 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
 		if (!source->offsetWraps) {
 			writer.writeAttribute("offsetWraps", (int32_t)0);
 		}
+		if (source->sampleControls.chopStretch) {
+			writer.writeAttribute("chopStretch", 1);
+		}
+		// AUTOSLICE: only when on, so stock firmware and older songs never see it
+		if (source->sliceCount >= 2) {
+			writer.writeAttribute("sliceCount", (int32_t)source->sliceCount);
+		}
 		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
 			writer.writeAttribute("linearInterpolation", 1);
 		}
@@ -4724,6 +4773,17 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
 			}
 			if (range->sampleHolder.cents) {
 				writer.writeAttribute("cents", range->sampleHolder.cents);
+			}
+			// AUTOSLICE: Custom 3 slice start moves, four bytes per slice (big-endian samples), only once one moved
+			if (numRanges == 1 && source->sliceCount >= 2 && range->sampleHolder.hasSliceStartMoves()) {
+				uint8_t bytes[4 * deluge::slices::kMaxSlices];
+				for (int32_t i = 0; i < source->sliceCount; i++) {
+					uint32_t move = static_cast<uint32_t>(range->sampleHolder.getSliceStartMove(i));
+					for (int32_t b = 0; b < 4; b++) {
+						bytes[4 * i + b] = (move >> (24 - 8 * b)) & 0xFF;
+					}
+				}
+				writer.writeAttributeHexBytes("sliceStarts", bytes, 4 * source->sliceCount);
 			}
 
 			writer.writeOpeningTagEnd();
@@ -5618,6 +5678,10 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoderDeeper(int32_t whichModEnc
 	ModelStackWithParamId* newModelStack1 =
 	    modelStack->addParamCollectionAndId(summary->paramCollection, summary, paramId);
 	return newModelStack1->paramCollection->getAutoParamFromId(newModelStack1, allowCreation);
+}
+
+bool Sound::isChopSelected() const {
+	return sources[0].isChopStretch() || sources[1].isChopStretch();
 }
 
 bool Sound::modEncoderButtonAction(uint8_t whichModEncoder, bool on, ModelStackWithThreeMainThings* modelStack) {

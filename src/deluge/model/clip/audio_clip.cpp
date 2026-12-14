@@ -18,6 +18,7 @@
 #include "model/clip/audio_clip.h"
 #include "clip.h"
 #include "definitions_cxx.hpp"
+#include "dsp/timestretch/chop_stretch.h"
 #include "dsp/timestretch/time_stretcher.h"
 #include "gui/views/automation_view.h"
 #include "gui/waveform/waveform_renderer.h"
@@ -774,10 +775,17 @@ justDontTimeStretch:
 	{
 		LoopType loopingType = getLoopingType(modelStack);
 
+		// CHOP: the clip's time stretcher reads the cycle length from here when it hops
+		bool chopMode = sampleControls.chopStretch && sampleControls.pitchAndSpeedAreIndependent;
+		if (chopMode) {
+			AudioEngine::chopLengthTimes100 = deluge::dsp::timestretch::chop::paramToWindowTimes100(
+			    paramManager.getUnpatchedParamSet()->getValue(params::UNPATCHED_CHOP_LENGTH));
+		}
+
 		stillActive = voiceSample->render(&guide, outputBuffer.data(), outputBuffer.size(), sample, sample->numChannels,
 		                                  loopingType, phaseIncrement, timeStretchRatio, amplitude, amplitudeIncrement,
 		                                  sampleControls.getInterpolationBufferSize(phaseIncrement),
-		                                  sampleControls.interpolationMode, 1);
+		                                  sampleControls.interpolationMode, 1, chopMode);
 	}
 
 	if (!stillActive) {
@@ -1066,6 +1074,9 @@ void AudioClip::writeDataToFile(Serializer& writer, Song* song) {
 	writer.writeAttribute("startSamplePos", sampleHolder.startPos);
 	writer.writeAttribute("endSamplePos", sampleHolder.endPos);
 	writer.writeAttribute("pitchSpeedIndependent", sampleControls.pitchAndSpeedAreIndependent);
+	if (sampleControls.chopStretch) {
+		writer.writeAttribute("chopStretch", 1);
+	}
 	if (sampleControls.interpolationMode == InterpolationMode::LINEAR) {
 		writer.writeAttribute("linearInterpolation", 1);
 	}
@@ -1153,6 +1164,10 @@ someError:
 
 		else if (!strcmp(tagName, "pitchSpeedIndependent")) {
 			sampleControls.pitchAndSpeedAreIndependent = reader.readTagOrAttributeValueInt();
+		}
+
+		else if (!strcmp(tagName, "chopStretch")) {
+			sampleControls.chopStretch = reader.readTagOrAttributeValueInt();
 		}
 
 		else if (!strcmp(tagName, "linearInterpolation")) {
