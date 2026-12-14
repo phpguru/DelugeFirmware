@@ -17,7 +17,7 @@
 
 #pragma once
 
-// USB audio (UAC1) as a peripheral: one stereo stream each way, alongside USB MIDI.
+// USB audio (UAC1) as a peripheral: one stream each way, alongside USB MIDI - stereo both ways, or multitrack (below).
 // "Out" and "in" are from the host's point of view, as in the USB spec - so the out stream is audio coming into the
 // Deluge from the computer, and the in stream is audio the Deluge sends to the computer.
 
@@ -34,6 +34,9 @@
 #define USB_PMIDI_INTERFACE 3
 #define USB_PAUDIO_NUM_INTERFACES 4
 
+// Unit ID of the feature unit (volume and mute) on the stream from the host. Terminal IDs 1-4 are taken
+#define USB_PAUDIO_FEATURE_UNIT_FROM_HOST 5
+
 #define USB_PAUDIO_SAMPLE_RATE 44100
 #define USB_PAUDIO_NUM_CHANNELS 2
 // 24-bit samples, each in a 4-byte subframe and MSB-aligned - which makes them the same as the Deluge's q31 samples,
@@ -41,8 +44,8 @@
 #define USB_PAUDIO_SUBFRAME_BYTES 4
 #define USB_PAUDIO_BIT_RESOLUTION 24
 #define USB_PAUDIO_BYTES_PER_FRAME (USB_PAUDIO_NUM_CHANNELS * USB_PAUDIO_SUBFRAME_BYTES)
-// 44.1 frames per 1ms frame on average. We never send more than 46 (see framesForNextPacket()), and allow the host up
-// to 48
+// 44.1 frames per 1ms frame on average. We only ever send 44 or 45 (see PacketPacer in usb_audio_dma.h), and allow
+// the host up to 48
 #define USB_PAUDIO_MAX_FRAMES_PER_PACKET 48
 #define USB_PAUDIO_MAX_PACKET_BYTES (USB_PAUDIO_MAX_FRAMES_PER_PACKET * USB_PAUDIO_BYTES_PER_FRAME)
 // The out stream's adaptive alternate setting (for hosts without implicit feedback, like Windows) gets a slightly
@@ -51,39 +54,54 @@
 #define USB_PAUDIO_ADAPTIVE_MAX_FRAMES_PER_PACKET 46
 #define USB_PAUDIO_ADAPTIVE_MAX_PACKET_BYTES (USB_PAUDIO_ADAPTIVE_MAX_FRAMES_PER_PACKET * USB_PAUDIO_BYTES_PER_FRAME)
 
-// Which USB configuration the Deluge offers, chosen in SETTINGS > USB AUDIO > MODE and fixed until USB next starts
-#define USB_PAUDIO_MODE_OFF 0        // USB MIDI only
-#define USB_PAUDIO_MODE_STEREO 1     // USB MIDI, and one stereo stream each way
-#define USB_PAUDIO_MODE_MULTITRACK 2 // USB MIDI, eight channels to the host and four from it
-#define USB_PAUDIO_NUM_MODES 3
-
-// Multitrack: the same endpoints, interfaces and clocking as stereo, with more channels at 16 bits.
-//
-// What limits it is the host's bandwidth reservation, made from each endpoint's wMaxPacketSize. Behind a USB 2.0 hub or
-// a USB 2.0/3 host's built-in one - which every current Mac is - a Full Speed device's isochronous traffic is scheduled
-// in 188-byte microframe slots, at most six in a frame. Both streams have to fit together, since implicit feedback
-// opens them as a pair: 736 bytes (4 slots) and 368 (2) do. At the 48-frame maximum stereo uses, 768 (5) and 384 (3)
-// don't, and macOS refuses to start either stream. So multitrack declares 46 frames each way, which is the most we
-// ever send (framesForNextPacket()) - and so, under implicit feedback, the most a host sends us. At 24 bits the to-host
-// stream alone wouldn't fit.
+/* Multitrack: an optional configuration (SETTINGS > USB AUDIO > MODE), in place of the stereo one. The Deluge sends the
+ * host 8 channels - its main mix, and three stereo buses that tracks can be routed to - and the host sends it 4: two
+ * stereo inputs, the first working just as the stereo configuration's does. Same endpoints, pipes and interfaces, so
+ * all the code is shared.
+ *
+ * Its size is set by full speed's isochronous bandwidth. The host reserves time for each isochronous endpoint at its
+ * max packet size, including worst-case bit stuffing (USB 2.0 5.11.3: 7268ns + 83.54ns x floor(3.167 + 7 x 8 x bytes /
+ * 6), plus about 1us of host delay), and only 900us of each 1ms frame can be reserved like that. Nor can a full speed
+ * isochronous packet be over 1023 bytes. 8 channels of 45 frames in 4-byte subframes, like the stereo configuration's,
+ * would be 1440 bytes, and packed 24-bit 1080 - neither's possible. So samples are 16-bit:
+ * - To the host, 8 channels x 2 bytes x at most 45 frames: 720 bytes, 570us. 44.1kHz needs packets of 44 or 45, so
+ *   PacketPacer (usb_audio_dma.h) only ever sends 44 or 45. A 45-frame packet fills the endpoint's max packet size
+ *   exactly, so the controller commits it as soon as it's written, without the DMA's transfer end
+ * - From the host, 4 channels x 2 bytes x 46 frames: 368 bytes, 294us (360 bytes, 288us, for the adaptive setting).
+ *   A host following our clock through implicit feedback sends what we sent it, so 45 at most, and one sending at its
+ *   own rate 44 or 45 - the 46th frame is only slack
+ * - 864us together, inside the 900us but with only enough left over for something small, like a keyboard's interrupt
+ *   endpoint, sharing the bus (or a hub's transaction translator). 6 channels to the host would leave 165us
+ * 8 channels is also the most Windows' audio stack handles in shared mode. Every frame is still a whole number of
+ * 32-bit words (16 and 8 bytes), as the FIFO DMA needs */
 #define USB_PAUDIO_MT_CHANNELS_TO_HOST 8
 #define USB_PAUDIO_MT_CHANNELS_FROM_HOST 4
 #define USB_PAUDIO_MT_SUBFRAME_BYTES 2
 #define USB_PAUDIO_MT_BIT_RESOLUTION 16
-#define USB_PAUDIO_MT_MAX_FRAMES_PER_PACKET 46
-#define USB_PAUDIO_MT_TO_HOST_BYTES_PER_FRAME (USB_PAUDIO_MT_CHANNELS_TO_HOST * USB_PAUDIO_MT_SUBFRAME_BYTES)
-#define USB_PAUDIO_MT_FROM_HOST_BYTES_PER_FRAME (USB_PAUDIO_MT_CHANNELS_FROM_HOST * USB_PAUDIO_MT_SUBFRAME_BYTES)
-#define USB_PAUDIO_MT_TO_HOST_MAX_PACKET_BYTES                                                                         \
-	(USB_PAUDIO_MT_MAX_FRAMES_PER_PACKET * USB_PAUDIO_MT_TO_HOST_BYTES_PER_FRAME)
-#define USB_PAUDIO_MT_FROM_HOST_MAX_PACKET_BYTES                                                                       \
-	(USB_PAUDIO_MT_MAX_FRAMES_PER_PACKET * USB_PAUDIO_MT_FROM_HOST_BYTES_PER_FRAME)
-// The to-host pipe's buffer, in whole 64-byte blocks: 736 bytes needs 12
-#define USB_PAUDIO_MT_TO_HOST_BUFFER_BYTES (768)
-#if USB_PAUDIO_MT_TO_HOST_BUFFER_BYTES < USB_PAUDIO_MT_TO_HOST_MAX_PACKET_BYTES
-#error "the to-host pipe's buffer must hold its largest packet"
-#endif
-// Four 16-bit channels make the same 8-byte frame as two 24-bit ones, so the from-host stream's packet sizes, pipe
-// buffer and DMA are the same in both modes
-#if USB_PAUDIO_MT_FROM_HOST_BYTES_PER_FRAME != USB_PAUDIO_BYTES_PER_FRAME
-#error "the from-host stream relies on both modes having the same frame size"
-#endif
+#define USB_PAUDIO_MT_BYTES_PER_FRAME_TO_HOST (USB_PAUDIO_MT_CHANNELS_TO_HOST * USB_PAUDIO_MT_SUBFRAME_BYTES)
+#define USB_PAUDIO_MT_BYTES_PER_FRAME_FROM_HOST (USB_PAUDIO_MT_CHANNELS_FROM_HOST * USB_PAUDIO_MT_SUBFRAME_BYTES)
+#define USB_PAUDIO_MT_MAX_FRAMES_TO_HOST 45
+#define USB_PAUDIO_MT_MAX_FRAMES_FROM_HOST 46
+// Smaller, so that hosts choosing between alternate settings of the same format by bandwidth prefer it if they can't
+// use the asynchronous one - as with the stereo configuration's
+#define USB_PAUDIO_MT_ADAPTIVE_MAX_FRAMES_FROM_HOST 45
+#define USB_PAUDIO_MT_MAX_PACKET_BYTES_TO_HOST                                                                         \
+	(USB_PAUDIO_MT_MAX_FRAMES_TO_HOST * USB_PAUDIO_MT_BYTES_PER_FRAME_TO_HOST)
+#define USB_PAUDIO_MT_MAX_PACKET_BYTES_FROM_HOST                                                                       \
+	(USB_PAUDIO_MT_MAX_FRAMES_FROM_HOST * USB_PAUDIO_MT_BYTES_PER_FRAME_FROM_HOST)
+#define USB_PAUDIO_MT_ADAPTIVE_MAX_PACKET_BYTES_FROM_HOST                                                              \
+	(USB_PAUDIO_MT_ADAPTIVE_MAX_FRAMES_FROM_HOST * USB_PAUDIO_MT_BYTES_PER_FRAME_FROM_HOST)
+
+/* The pipes' buffers in the USB controller (r_usb_peptable.c) are sized for whichever configuration needs more, in
+ * whole 64-byte blocks, each double buffered */
+#define USB_PAUDIO_MAX_OF(a, b) ((a) > (b) ? (a) : (b))
+#define USB_PAUDIO_PIPE_BUF_BYTES(bytes) (((bytes) + 63) / 64 * 64)
+#define USB_PAUDIO_FROM_HOST_PIPE_BUF_BYTES                                                                            \
+	USB_PAUDIO_PIPE_BUF_BYTES(USB_PAUDIO_MAX_OF(USB_PAUDIO_MAX_PACKET_BYTES, USB_PAUDIO_MT_MAX_PACKET_BYTES_FROM_HOST))
+#define USB_PAUDIO_TO_HOST_PIPE_BUF_BYTES                                                                              \
+	USB_PAUDIO_PIPE_BUF_BYTES(USB_PAUDIO_MAX_OF(USB_PAUDIO_MAX_PACKET_BYTES, USB_PAUDIO_MT_MAX_PACKET_BYTES_TO_HOST))
+
+/* Which configuration descriptor the host gets - usbAudioStartPeripheral() picks it */
+#define USB_PAUDIO_CONFIG_MIDI_ONLY 0
+#define USB_PAUDIO_CONFIG_STEREO 1
+#define USB_PAUDIO_CONFIG_MULTITRACK 2

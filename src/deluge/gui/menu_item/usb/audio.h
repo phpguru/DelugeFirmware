@@ -16,78 +16,88 @@
  */
 #pragma once
 #include "drivers/usb/usb_audio.h"
-#include "gui/menu_item/integer.h"
 #include "gui/menu_item/selection.h"
 #include "gui/menu_item/toggle.h"
+#include "gui/ui/sound_editor.h"
 #include "hid/display/display.h"
+#include "model/output.h"
+#include "model/song/song.h"
 #include "storage/flash_storage.h"
+#include <algorithm>
+#include <array>
 
 namespace deluge::gui::menu_item::usb {
 
-/// What the Deluge offers a computer over USB: MIDI only, MIDI and stereo audio, or MIDI and multitrack audio. The host
-/// only reads our descriptors when we connect, so this takes effect the next time USB starts up - at power-on
-class Mode final : public Selection {
+/// Whether the Deluge offers USB audio to a computer, and how: off, stereo, or multitrack. The host only reads our
+/// descriptors when we connect, so this takes effect the next time USB starts up - at power-on
+class Audio final : public Selection {
 public:
 	using Selection::Selection;
-	void readCurrentValue() override { this->setValue(FlashStorage::usbAudioMode); }
+	// Shown in this order, which isn't how they're stored
+	static constexpr std::array<usb_audio::Mode, usb_audio::kNumModes> kModes = {
+	    usb_audio::Mode::OFF, usb_audio::Mode::STEREO, usb_audio::Mode::MULTITRACK};
+
+	void readCurrentValue() override {
+		this->setValue(std::find(kModes.begin(), kModes.end(), FlashStorage::usbAudioMode) - kModes.begin());
+	}
 	void writeCurrentValue() override {
-		FlashStorage::usbAudioMode = static_cast<uint8_t>(this->getValue());
-		bool const multitrackWanted = (FlashStorage::usbAudioMode == USB_PAUDIO_MODE_MULTITRACK);
-		if ((FlashStorage::usbAudioMode != USB_PAUDIO_MODE_OFF) != usbAudioActive()
-		    || multitrackWanted != usbAudioMultitrackActive()) {
+		FlashStorage::usbAudioMode = kModes[this->getValue()];
+		if (FlashStorage::usbAudioMode != activeMode()) {
 			display->displayPopup(l10n::get(l10n::String::STRING_FOR_RESTART_TO_APPLY));
 		}
 	}
 	deluge::vector<std::string_view> getOptions(OptType optType) override {
 		(void)optType;
 		using enum l10n::String;
-		// In USB_PAUDIO_MODE_ order
-		return {l10n::getView(STRING_FOR_OFF), l10n::getView(STRING_FOR_STEREO),
-		        l10n::getView(STRING_FOR_USB_MULTITRACK)};
+		return {l10n::getView(STRING_FOR_OFF), l10n::getView(STRING_FOR_STEREO), l10n::getView(STRING_FOR_MULTITRACK)};
+	}
+
+private:
+	static usb_audio::Mode activeMode() {
+		return usb_audio::multitrackActive() ? usb_audio::Mode::MULTITRACK
+		       : usbAudioActive()            ? usb_audio::Mode::STEREO
+		                                     : usb_audio::Mode::OFF;
 	}
 };
 
-/// Delay compensation, in ms: holds the Deluge's own audio back so a track sent out through an external processor and
-/// returned lands in time with the rest. Multitrack mode only
-class Compensation final : public Integer {
+/// Whether audio from the host is mixed straight into the Deluge's outputs
+class DirectMonitoring final : public Toggle {
 public:
-	using Integer::Integer;
-	[[nodiscard]] int32_t getMinValue() const override { return 0; }
-	[[nodiscard]] int32_t getMaxValue() const override { return usb_audio::kCompensationMaxMs; }
-	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
-		return usbAudioMultitrackActive();
-	}
-	void readCurrentValue() override { this->setValue(usb_audio::compensationMs); }
-	void writeCurrentValue() override { usb_audio::compensationMs = static_cast<uint8_t>(this->getValue()); }
+	using Toggle::Toggle;
+	void readCurrentValue() override { this->setValue(usb_audio::directMonitoring); }
+	void writeCurrentValue() override { usb_audio::directMonitoring = this->getValue(); }
 };
 
-/// Whether audio from the host is mixed straight into the Deluge's outputs. OFF / ON as words, not a dot
-class DirectMonitoring final : public Selection {
-public:
-	using Selection::Selection;
-	void readCurrentValue() override { this->setValue(usb_audio::directMonitoring ? 1 : 0); }
-	void writeCurrentValue() override { usb_audio::directMonitoring = (this->getValue() != 0); }
-	deluge::vector<std::string_view> getOptions(OptType optType) override {
-		(void)optType;
-		using enum l10n::String;
-		return {l10n::getView(STRING_FOR_OFF), l10n::getView(STRING_FOR_ON)};
-	}
-};
-
-/// What the host receives from the Deluge: its main mix, or its line input. Not in multitrack mode, where it receives
-/// the tracks routed to it
+/// What the host receives from the Deluge: its main mix, or its line input
 class OutputSource final : public Selection {
 public:
 	using Selection::Selection;
-	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
-		return !usbAudioMultitrackActive();
-	}
 	void readCurrentValue() override { this->setValue(usb_audio::outputSource); }
 	void writeCurrentValue() override { usb_audio::outputSource = this->getValue<usb_audio::OutputSource>(); }
 	deluge::vector<std::string_view> getOptions(OptType optType) override {
 		(void)optType;
 		using enum l10n::String;
 		return {l10n::getView(STRING_FOR_MAIN_MIX), l10n::getView(STRING_FOR_LINE_IN)};
+	}
+};
+
+/// Which multitrack USB bus the current track goes to instead of the main mix - or none. Per track, so shared by all
+/// its clips. Only there while multitrack USB audio is on - and not for a kit's row, whose menu is the synth's: the
+/// whole kit is routed, from its affect-entire menu
+class TrackBus final : public Selection {
+public:
+	using Selection::Selection;
+	void readCurrentValue() override { this->setValue(getCurrentOutput()->getUSBBus()); }
+	void writeCurrentValue() override { getCurrentOutput()->setUSBBus(this->getValue()); }
+	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+		return usb_audio::multitrackActive() && !soundEditor.editingKitRow();
+	}
+	deluge::vector<std::string_view> getOptions(OptType optType) override {
+		(void)optType;
+		using enum l10n::String;
+		static_assert(usb_audio::kNumTrackBuses == 3);
+		return {l10n::getView(STRING_FOR_MAIN_MIX), l10n::getView(STRING_FOR_USB_BUS_1),
+		        l10n::getView(STRING_FOR_USB_BUS_2), l10n::getView(STRING_FOR_USB_BUS_3)};
 	}
 };
 

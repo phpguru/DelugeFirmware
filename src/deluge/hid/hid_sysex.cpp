@@ -15,6 +15,7 @@
 #include "gui/menu_item/selection.h"
 #include "gui/menu_item/submenu.h"
 #include "gui/menu_item/tb303/settings.h"
+#include "gui/menu_item/usb/audio.h"
 #include "gui/menu_item/value_scaling.h"
 #include "gui/ui/browser/browser.h"
 #include "gui/ui/browser/sample_browser.h"
@@ -54,7 +55,6 @@
 #include "model/sample/sample_holder_for_voice.h"
 #include "model/song/song.h"
 #include "model/sync.h"
-#include "model/usb_route.h"
 #include "model/voice/voice.h"
 #include "model/voice/voice_sample.h"
 #include "modulation/patch/patch_cable_set.h"
@@ -86,6 +86,9 @@ uint8_t* oledDeltaImage = nullptr;
 bool oledDeltaForce = true;
 
 // Companion screen state (see hid_sysex.h). Kept apart from the display mirror so both can run at once.
+// The USB BUS menu (menus.cpp), so Glass can refresh it when it sets a track's bus
+extern deluge::gui::menu_item::usb::TrackBus usbTrackBusMenu;
+
 namespace {
 using deluge::dsp::drum_synth::Engine;
 
@@ -4930,23 +4933,26 @@ int32_t buildOutputs(uint8_t* out) {
 	return i;
 }
 
-/// USB body: version, mode in effect now (0 stereo, 1 off, 2 multitrack), the USB AUDIO setting (same codes: takes
-/// effect when the cable is next plugged in), flags (1 the host is sending audio, 2 the host is collecting it, 4 INPUT
-/// on), compensation ms, count, then per output (OUTPUTS order) its SEND index (0 off, 1-8 CH1-CH8, 9-12 pairs 1-2 to
-/// 7-8) and MAIN (1 in the Deluge's own outputs)
+/// Marks the USB body as the community firmware's multitrack layout (from v1.77). Where v1.55-v1.76 sent the mode
+/// (0-2), so Glass can tell the two apart
+constexpr uint8_t kUsbLayout = 0x40;
+
+/// USB body: version, layout (kUsbLayout), mode in effect now (0 stereo, 1 off, 2 multitrack), the USB AUDIO setting
+/// (same codes: takes effect at the next power-on), flags (1 the host is sending audio, 2 the host is collecting it,
+/// 4 INPUT on), count, then per output (OUTPUTS order) its USB bus: 0 the main mix, 1-3 channels 3-4, 5-6, 7-8 in
+/// place of the main mix (Output::getUSBBus(), only acted on in multitrack)
 int32_t buildUsb(uint8_t* out) {
 	int32_t i = 0;
 	out[i++] = kStateVersion;
-	out[i++] = usbAudioMultitrackActive() ? 2 : usbAudioActive() ? 0 : 1;
-	out[i++] = std::min<uint8_t>(FlashStorage::usbAudioMode, 2);
+	out[i++] = kUsbLayout;
+	out[i++] = deluge::usb_audio::multitrackActive() ? 2 : usbAudioActive() ? 0 : 1;
+	out[i++] = std::min<uint8_t>(util::to_underlying(FlashStorage::usbAudioMode), 2);
 	out[i++] = (deluge::usb_audio::receivingFromHost() ? 1 : 0) | (deluge::usb_audio::sendingToHost() ? 2 : 0)
 	           | (deluge::usb_audio::directMonitoring ? 4 : 0);
-	out[i++] = std::min<uint8_t>(deluge::usb_audio::compensationMs, 127);
 	const int32_t countAt = i++;
 	int32_t n = 0;
 	for (Output* o = currentSong->firstOutput; o != nullptr && n < kMaxOutputs; o = o->next, n++) {
-		out[i++] = UsbRoute::sendIndex(o->usbRouting);
-		out[i++] = (o->usbRouting & UsbRoute::MAIN) ? 1 : 0;
+		out[i++] = o->getUSBBus();
 	}
 	out[countAt] = n;
 	return i;
@@ -5128,9 +5134,8 @@ uint8_t lastKitActive[8];
 int32_t lastKitActiveLen = 0;
 int32_t lastBeat = -1000;
 int32_t pendingKitRow = -1;    ///< Kit row whose sample to open (index in the clip's note rows)
-int32_t pendingUsbOutput = -1; ///< Output (OUTPUTS index) whose USB routing to set
-uint8_t pendingUsbSend = 0;
-uint8_t pendingUsbMain = 127; ///< 0 off, 1 on, 127 leave it
+int32_t pendingUsbOutput = -1; ///< Output (OUTPUTS index) whose USB bus to set
+uint8_t pendingUsbBus = 0;
 
 /// The kit clip being played, or nullptr
 InstrumentClip* currentKitClip() {
@@ -6241,12 +6246,10 @@ void HIDSysex::requestState(MIDICable& cable, uint8_t* data, int32_t len) {
 		return;
 	}
 	if (data[2] == 30) {
-		// 30 <output> <send> <main> = set that output's USB routing: send as in USB (0 off, 1-8 CH1-CH8, 9-12 pairs),
-		// main 0 off, 1 on, 127 leave it
-		if (len >= 6 && data[4] < UsbRoute::kNumSends) {
+		// 30 <output> <bus> = set that output's USB bus: 0 the main mix, 1-3 channels 3-4, 5-6, 7-8
+		if (len >= 5 && data[4] <= deluge::usb_audio::kNumTrackBuses) {
 			pendingUsbOutput = data[3];
-			pendingUsbSend = data[4];
-			pendingUsbMain = data[5];
+			pendingUsbBus = data[4];
 			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
 		}
 		return;
@@ -7197,19 +7200,11 @@ bool runPendingActions() {
 		int32_t n = 0;
 		for (Output* o = currentSong != nullptr ? currentSong->firstOutput : nullptr; o != nullptr; o = o->next, n++) {
 			if (n == pendingUsbOutput) {
-				uint16_t route = UsbRoute::withSend(o->usbRouting, pendingUsbSend);
-				if (pendingUsbMain == 0) {
-					route &= static_cast<uint16_t>(~UsbRoute::MAIN);
-				}
-				else if (pendingUsbMain == 1) {
-					route |= UsbRoute::MAIN;
-				}
-				o->usbRouting = route;
-				if (getCurrentUI() == &soundEditor) {
-					// SEND or MAIN open on the Deluge shows the new value
-					MenuItem* item = soundEditor.getCurrentMenuItem();
-					if (item == &usbSendMenu || item == &usbMainMenu) {
-						item->readValueAgain();
+				// The same tracks the USB BUS menu offers: synths, kits and audio tracks
+				if (o->type == OutputType::SYNTH || o->type == OutputType::KIT || o->type == OutputType::AUDIO) {
+					o->setUSBBus(pendingUsbBus);
+					if (getCurrentUI() == &soundEditor && soundEditor.getCurrentMenuItem() == &usbTrackBusMenu) {
+						soundEditor.getCurrentMenuItem()->readValueAgain(); // USB BUS open on the Deluge shows it
 					}
 				}
 				break;

@@ -17,6 +17,7 @@
 // AUTOSLICE: split osc 1's sample into even slices that Custom 2 picks (per step by holding it). Second layer of the
 // pulse width pad on a sample row. Changes live, while playing; nothing is written to the card.
 #pragma once
+#include "gui/menu_item/horizontal_menu.h"
 #include "gui/menu_item/integer.h"
 #include "gui/menu_item/sample/utils.h"
 #include "gui/ui/sound_editor.h"
@@ -41,7 +42,31 @@ public:
 	[[nodiscard]] int32_t getMaxValue() const override { return slices::kMaxSlices; }
 	[[nodiscard]] int32_t getMinValue() const override { return 0; }
 
-	void readCurrentValue() override { setValue(soundEditor.currentSound->sources[source_id_].sliceCount); }
+	// The pick waits for SELECT. On OLED the horizontal menu re-reads every item each time it draws, so the reading
+	// keeps an unconfirmed pick (on this sound, while SLICES has the focus) or the redraw would put it back to OFF
+	void readCurrentValue() override {
+		if (pending_ && pendingSound_ == soundEditor.currentSound
+		    && (parent == nullptr || parent->getCurrentItem() == this)) {
+			return;
+		}
+		pending_ = false;
+		setValue(soundEditor.currentSound->sources[source_id_].sliceCount);
+	}
+
+	// Opening or focusing SLICES starts from what the row has: a pick left without SELECT is dropped. A horizontal
+	// menu also refocuses the item straight after each turn (HorizontalMenu::selectEncoderAction): that one keeps it
+	MenuPermission checkPermissionToBeginSession(ModControllableAudio* modControllable, int32_t whichThing,
+	                                             ::MultiRange** currentRange) override {
+		if (!justTurned_) {
+			pending_ = false;
+		}
+		justTurned_ = false;
+		return IntegerWithOff::checkPermissionToBeginSession(modControllable, whichThing, currentRange);
+	}
+	void beginSession(MenuItem* navigatedBackwardFrom) override {
+		pending_ = justTurned_ = false;
+		IntegerWithOff::beginSession(navigatedBackwardFrom);
+	}
 
 	// OFF, then 2 to 64. The first click up from OFF lands on 16
 	void selectEncoderAction(int32_t offset) override {
@@ -54,6 +79,9 @@ public:
 			target = (offset > 0) ? 2 : 0;
 		}
 		target = std::clamp<int32_t>(target, 0, slices::kMaxSlices);
+		// Marked before the turn: on OLED it redraws (re-reading this) before returning
+		pending_ = justTurned_ = true;
+		pendingSound_ = soundEditor.currentSound;
 		IntegerWithOff::selectEncoderAction(target - current);
 	}
 
@@ -62,6 +90,7 @@ public:
 
 	MenuItem* selectButtonPress() override {
 		apply();
+		pending_ = justTurned_ = false;
 		if (getValue() == 0) {
 			display->displayPopup(l10n::get(l10n::String::STRING_FOR_DISABLED));
 		}
@@ -107,6 +136,9 @@ public:
 
 private:
 	uint8_t source_id_;
+	bool pending_ = false;          ///< The value is a pick not yet confirmed with SELECT
+	bool justTurned_ = false;       ///< Just turned: the horizontal menu's refocus that follows keeps the pick
+	Sound* pendingSound_ = nullptr; ///< The sound it was picked on
 };
 
 } // namespace deluge::gui::menu_item::sample

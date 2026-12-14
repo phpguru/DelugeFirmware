@@ -33,7 +33,6 @@
 #include "gui/menu_item/stem_export/start.h"
 #include "gui/menu_item/submenu.h"
 #include "gui/menu_item/submenu/mod_fx.h"
-#include "gui/menu_item/usb/routing.h"
 
 namespace deluge::gui::menu_item {
 class UnpatchedParam;
@@ -46,8 +45,6 @@ class HorizontalMenuContainer;
 extern MenuItem* chopLengthMenu;
 extern gui::menu_item::UnpatchedParam bitcrushMenu;
 extern gui::menu_item::patched_param::IntegerNonFM noiseMenu;
-extern gui::menu_item::usb::Send usbSendMenu;
-extern gui::menu_item::usb::Main usbMainMenu;
 extern gui::menu_item::mod_fx::BrunoChorusOnOff brunoChorusOnMenu;
 extern gui::menu_item::osc::Sync oscSyncMenu;
 extern gui::menu_item::osc::source::WaveIndex source0WaveIndexMenu;

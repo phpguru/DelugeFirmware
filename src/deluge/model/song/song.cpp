@@ -2653,11 +2653,6 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
 	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, this);
 
 	AudioEngine::logAction("Start output render");
-	// USB multitrack routing. Left out of a stem export, which renders every track on its own and would otherwise lose
-	// the ones taken out of the main mix
-	namespace usb_audio = deluge::usb_audio;
-	bool const usbRouting = usb_audio::multitrackActive() && !stemExport.processStarted;
-	bool const usbCapturing = usbRouting && usb_audio::multitrackSending();
 	for (Output *output = firstOutput, *next; output; output = next) {
 		// Read alongside inValidState (same cache line): rendering this Output often evicts it
 		next = output->next;
@@ -2667,52 +2662,31 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
 
 		bool isClipActiveNow =
 		    (output->getActiveClip() && isClipActive(output->getActiveClip()->getClipBeingRecordedFrom()));
-		ENTER_CRITICAL_SECTION();
-		if (output->shouldRenderInSong()) {
-			// A track's USB copy is the difference its render makes to the mix. Its reverb send goes to a shared buffer
-			// mixed in later, so the copy is dry - and a track taken out of the main mix still leaves its reverb there
-			uint16_t const route = output->usbRouting;
-			bool const copy = usbCapturing && (route & UsbRoute::ANY_USB);
-			bool const takeOut = usbRouting && !(route & UsbRoute::MAIN);
-			// The host's audio has already been out and back, so the delay compensation mustn't delay it again
-			bool const holdBack = usbRouting && usb_audio::compensationMs != 0 && output->type == OutputType::AUDIO
-			                      && isUsbInput(static_cast<AudioOutput*>(output)->inputChannel);
-			if (copy || takeOut || holdBack) {
-				usb_audio::snapshotBeforeTrack(outputBuffer.data(), outputBuffer.size());
+		// A track routed to a multitrack USB bus renders into that instead of the main mix. Never while multitrack's
+		// off
+		std::span<StereoSample> destination = outputBuffer;
+		if (deluge::usb_audio::routingToTrackBuses) [[unlikely]] {
+			if (uint8_t bus = output->getUSBBus()) {
+				destination = deluge::usb_audio::trackBus(bus, outputBuffer.size());
 			}
-
+		}
+		if (output->shouldRenderInSong()) {
+			// Holds off every interrupt except USB audio's, which can't wait for a render
+			InterruptMaskGuard guard{RENDER_INTERRUPT_MASK};
 			namespace cpu = deluge::cpu_meter;
 			const auto section = output->type == OutputType::SYNTH   ? cpu::kSecTrackSynth
 			                     : output->type == OutputType::KIT   ? cpu::kSecTrackKit
 			                     : output->type == OutputType::AUDIO ? cpu::kSecTrackAudio
 			                                                         : cpu::kSecTrackOther;
-			{
-				cpu::Scope t(cpu::sections[section], outputBuffer.size());
-				output->renderOutput(modelStack, outputBuffer, reverbBuffer, volumePostFX >> 1, sideChainHitPending,
-				                     !isClipActiveNow, isClipActiveNow);
-			}
-
-			if (copy) {
-				usb_audio::captureTrack(route, outputBuffer.data(), outputBuffer.size());
-			}
-			if (takeOut) {
-				usb_audio::removeTrackFromMix(outputBuffer.data(), outputBuffer.size());
-			}
-			else if (holdBack) {
-				usb_audio::holdBackFromCompensation(outputBuffer.data(), outputBuffer.size());
-			}
+			cpu::Scope t(cpu::sections[section], outputBuffer.size());
+			output->renderOutput(modelStack, destination, reverbBuffer, volumePostFX >> 1, sideChainHitPending,
+			                     !isClipActiveNow, isClipActiveNow);
 		}
-		EXIT_CRITICAL_SECTION();
 #if DO_AUDIO_LOG
 		char buf[64];
 		snprintf(buf, sizeof(buf), "complete: %s", output->name.get());
 		AudioEngine::logAction(buf);
 #endif
-	}
-	// Hold the Deluge's own tracks back by the USB delay compensation, so a track sent out through an external
-	// processor and returned on an audio track lands in time. Not in an offline stem export, which has no external path
-	if (usbRouting) {
-		usb_audio::compensate(outputBuffer, reverbBuffer);
 	}
 	AudioEngine::logAction("done rendering outputs");
 	// If recording the "MIX", this is the place where we want to grab it - before any master FX or volume applied
@@ -3735,6 +3709,9 @@ traverseClips:
 
 	newOutput->armedForRecording = oldOutput->armedForRecording;
 	oldOutput->armedForRecording = false;
+
+	newOutput->setUSBBus(oldOutput->getUSBBus());
+	oldOutput->setUSBBus(0);
 
 	retargetRecordingFromReferences(oldOutput, newOutput);
 
@@ -5553,6 +5530,9 @@ void Song::replaceOutputLowLevel(Output* newOutput, Output* oldOutput) {
 
 	newOutput->armedForRecording = oldOutput->armedForRecording;
 	oldOutput->armedForRecording = false;
+
+	newOutput->setUSBBus(oldOutput->getUSBBus());
+	oldOutput->setUSBBus(0);
 
 	retargetRecordingFromReferences(oldOutput, newOutput);
 

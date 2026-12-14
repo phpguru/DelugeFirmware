@@ -36,7 +36,7 @@ enum class AudioInputSelector::Value {
 	STEREO,
 	BALANCED,
 	USB,
-	USB_3_4,
+	USB_2,
 	MASTER,
 	OUTPUT,
 	TRACK,
@@ -83,9 +83,10 @@ std::span<const char*> AudioInputSelector::getOptions() {
 	static const char* options[] = {
 	    l10n::get(STRING_FOR_DISABLED),     l10n::get(STRING_FOR_LEFT_INPUT),     l10n::get(STRING_FOR_RIGHT_INPUT),
 	    l10n::get(STRING_FOR_STEREO_INPUT), l10n::get(STRING_FOR_BALANCED_INPUT), l10n::get(STRING_FOR_USB_INPUT),
-	    l10n::get(STRING_FOR_USB_INPUT_34), l10n::get(STRING_FOR_MIX_PRE_FX),     l10n::get(STRING_FOR_MIX_POST_FX),
+	    l10n::get(STRING_FOR_USB_INPUT_2),  l10n::get(STRING_FOR_MIX_PRE_FX),     l10n::get(STRING_FOR_MIX_POST_FX),
 	    l10n::get(STRING_FOR_TRACK),
 	};
+	static_assert(std::size(options) == kNumValues);
 	return {options, kNumValues};
 }
 
@@ -113,8 +114,8 @@ bool AudioInputSelector::setupAndCheckAvailability() {
 		valueOption = Value::USB;
 		break;
 
-	case AudioInputChannel::USB_3_4:
-		valueOption = Value::USB_3_4;
+	case AudioInputChannel::USB_2:
+		valueOption = Value::USB_2;
 		break;
 
 	case AudioInputChannel::MIX:
@@ -139,12 +140,11 @@ bool AudioInputSelector::setupAndCheckAvailability() {
 	return true;
 }
 
-// Channels 3-4 only exist in USB multitrack mode - but a track already set to them shows it, rather than a wrong source
+// The second USB input only exists with multitrack USB audio - or it's what this track already has, from a song made
+// with it
 bool AudioInputSelector::isCurrentOptionAvailable() {
-	if (static_cast<Value>(currentOption) == Value::USB_3_4) {
-		return usbAudioMultitrackActive() || audioOutput->inputChannel == AudioInputChannel::USB_3_4;
-	}
-	return true;
+	return static_cast<Value>(currentOption) != Value::USB_2 || usb_audio::numInputs() > 1
+	       || audioOutput->inputChannel == AudioInputChannel::USB_2;
 }
 
 bool AudioInputSelector::getGreyoutColsAndRows(uint32_t* cols, uint32_t* rows) {
@@ -193,8 +193,8 @@ void AudioInputSelector::selectEncoderAction(int8_t offset) {
 		audioOutput->inputChannel = AudioInputChannel::USB;
 		break;
 
-	case Value::USB_3_4:
-		audioOutput->inputChannel = AudioInputChannel::USB_3_4;
+	case Value::USB_2:
+		audioOutput->inputChannel = AudioInputChannel::USB_2;
 		break;
 
 	case Value::MASTER:

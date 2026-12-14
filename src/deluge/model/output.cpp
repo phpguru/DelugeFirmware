@@ -274,11 +274,11 @@ bool Output::writeDataToFile(Serializer& writer, Clip* clipForSavingOutputOnly, 
 		}
 		writer.writeAttribute("isArmedForRecording", armedForRecording);
 		writer.writeAttribute("activeModFunction", modKnobMode);
-
-		// Only when set, so a song that never uses USB routing saves exactly as before
-		if (usbRouting != UsbRoute::DEFAULT) {
-			writer.writeAttribute("usbRouting", usbRouting);
+		// Only when set, so a song that doesn't use it saves exactly as before
+		if (usbBus_ != 0) {
+			writer.writeAttribute("usbBus", usbBus_);
 		}
+
 		if (linkClips) {
 			writer.writeAttribute("linkClips", 1);
 		}
@@ -358,9 +358,21 @@ bool Output::readTagFromFile(Deserializer& reader, char const* tagName) {
 		modKnobMode = reader.readTagOrAttributeValueInt();
 	}
 
+	else if (!strcmp(tagName, "usbBus")) {
+		int32_t bus = reader.readTagOrAttributeValueInt();
+		usbBus_ = (bus >= 0 && bus <= deluge::usb_audio::kNumTrackBuses) ? bus : 0;
+	}
+
+	// Bribeluge v1.55-v1.76 routing (bits: 1 main, 2-256 channels 1-8, 512-4096 pairs 1-2 to 7-8). Read only, never
+	// written: a track sent to channels 3-8 goes to the bus that carries them; channels 1-2 are the main mix now
 	else if (!strcmp(tagName, "usbRouting")) {
-		// Masked, so a bit this firmware doesn't know routes nowhere
-		usbRouting = static_cast<uint16_t>(reader.readTagOrAttributeValueInt() & UsbRoute::ALL);
+		int32_t const route = reader.readTagOrAttributeValueInt();
+		for (int32_t channel = 3; channel <= 8; channel++) {
+			if ((route & (1 << channel)) || (route & (1 << (9 + (channel - 1) / 2)))) {
+				usbBus_ = (channel - 1) / 2;
+				break;
+			}
+		}
 	}
 
 	else if (!strcmp(tagName, "linkClips")) {
@@ -639,7 +651,3 @@ Clip* Output::getActiveClip() const {
 for (int32_t i = 0; i < clipInstances.getNumElements(); i++) {
     ClipInstance* thisInstance = clipInstances.getElement(i);
 */
-
-bool Output::isInMainMix() const {
-	return !deluge::usb_audio::multitrackActive() || (usbRouting & UsbRoute::MAIN);
-}
